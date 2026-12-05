@@ -1,0 +1,613 @@
+/* 智能聊天室 · 配色跟 pi 对齐：token 取 PI 源码
+   packages/coding-agent/src/modes/interactive/theme/dark.json，字体跟 packages/coding-agent/
+   src/core/export-html/template.css（pi 把会话导出成 HTML 用的那套）。
+   ★那些十六进制不是手拄的：pi 的主题用 okhsl()，而 CSS 不认 okhsl，pi 导出 HTML 时自己调
+   packages/tui/src/oklab.ts 的 okhslToRgb 换算成十六进制；这边跳同一段代码跑出来的值，
+   所以两边是同一个颜色，不是“看着像”。重跑一次就重新对一遍，别手改数值：
+     node -e "const t=require('PI源码/packages/coding-agent/dist/modes/interactive/theme/theme.js');
+     console.log(t.getResolvedThemeColors('dark'))" */
+:root{
+  color-scheme:dark; /* 原生控件（输入框、下拉、textarea）跟着转深色，不再发白 */
+
+  /* ── pi 主题 token（名字跟 pi 一致，改主题只改这一块）── */
+  --text:#dee0e1; --muted:#9da5a9; --dim:#7e888e; --accent:#a798d7;
+  --border:#5fa8cc; --borderAccent:#a08ed5; --borderMuted:#768186;
+  --success:#68b78d; --error:#ea7f81; --warning:#cd9a22;
+  --thinkingText:#96a0a4; --thinkingHigh:#9776e5; /* pi 里思考是紫调 + 斜体 */
+  --selectedBg:#213b49; --userMessageBg:#213b49; --userMessageText:#dee0e1;
+  --toolPendingBg:#34383a; --toolSuccessBg:#254131; --toolErrorBg:#5b282a;
+  --toolTitle:#dee0e1; --toolOutput:#9da5a9;
+  --mdHeading:#cd9a22; --mdLink:#69add0; --mdLinkUrl:#9da5a9; --mdCode:#a798d7;
+  --mdCodeBlock:#68b78d; --mdCodeBlockBorder:#9da5a9; --mdQuote:#9da5a9;
+  --mdQuoteBorder:#9da5a9; --mdHr:#9da5a9; --mdListBullet:#a798d7;
+  --scrollbarTrack:#484e52; --scrollbarThumb:#97a0a5;
+  /* pi 导出 HTML 的两块底（dark.json 的 export.cardBg / infoBg）；
+     ★pageBg 不用 pi 的 #21252c：pi 的 TUI 根本没自己的底色——默认 system 主题是跟终端背景走的，
+     本机 Windows Terminal / conhost 全部出厂设置、没自定义 scheme → 默认 Campbell，底＝#0C0C0C。
+     跟老板要的是「pi 屏幕上那个黑」，所以直接取终端那一格黑。 */
+  --页面底:#0c0c0c; --卡片底:#282c34; --信息底:#4e2f1b;
+
+  /* ── 字体：跟 pi 同一个等宽栈（PI 源码 export-html/template.css 的 body）──
+     后面几个是中文回退：Cascadia/Consolas 这些没汉字，不给回退汉字会被丢给字体堆里
+     任一个，粗细不统一；pi 在终端里没这个纠结（终端自己拿等宽字体画汉字）。
+     ★字号没照搬 pi 的 12px：pi 那是终端里的尺寸，而本档 2026-11 就定过「中文 13px 读久了费眼、
+     正文给到 15px」。这里取 13px/20px（保持 pi 的 1.5 拍子）做平衡：要完全跟 pi 一样就改回
+     12px/18px，要照旧正文大一号就改 15px/23px——全站只有这一处。*/
+  --字体:ui-monospace,"Cascadia Code","Source Code Pro",Menlo,Consolas,"DejaVu Sans Mono",
+    "Sarasa Mono SC","Microsoft YaHei Mono","Microsoft YaHei",monospace;
+  --字号:13px; --行高:20px;
+
+  /* ── 界面变量：全部指向上面的 pi token，改名不外滚——几百处旧代码照旧读这些 ── */
+  --底:var(--页面底); --栏:var(--卡片底); --边:var(--dim); --字:var(--text); --次要:var(--muted);
+  --绿:var(--success); --绿亮:#7fcaa1; /* pi 只有一档绿，hover 那档在 success 上提一点 */
+  --选背:var(--selectedBg); --红:var(--error); --黄:var(--warning);
+  /* 两栏宽度的首屏兜底：真正生效的值是 JS 拖过之后写在 body 上的同名变量。 */
+  --lw:240px; --rw:310px;
+}
+*{box-sizing:border-box}
+/* 滚动条：不写就是浏览器默认那根白底条，压在深色栏上像贴了条胶带。
+   故意不写 scrollbar-color——Chromium 见到它就整组忽略下面的 ::-webkit-scrollbar，细条圆角全没了。 */
+::-webkit-scrollbar{width:11px;height:11px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background-color:var(--scrollbarThumb);background-clip:content-box;border:3px solid transparent;border-radius:6px}
+::-webkit-scrollbar-thumb:hover{background-color:var(--borderMuted)}
+::-webkit-scrollbar-corner{background:transparent}
+html,body{height:100%;margin:0}
+body{background:var(--底);color:var(--字);
+  font:var(--字号)/var(--行高) var(--字体);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit;color:var(--字);background:var(--底);border:1px solid var(--边);
+  border-radius:6px;padding:7px 10px;outline:none}
+input:focus,textarea:focus{border-color:var(--绿)}
+.撑开{flex:1}
+.次要{color:var(--次要);font-size:12px}
+.置灰{opacity:.38;cursor:not-allowed}
+
+/* ---------- 登录 ---------- */
+/* 【铁律】[hidden] 必须赢过一切类样式：曾因此 bug 卡死整个演示——
+   .登录壳{display:grid} 优先级高于 UA 默认的 [hidden]{display:none}，
+   导致 hidden=true 的登录页照样渲染：大厅其实早就切换成功了，画面永远被登录页盖着。
+   'DOM 已切换但视觉没切换'的元凶就是它，不是自动化、不是缓存。 */
+[hidden]{display:none !important}
+
+.登录壳{height:100%;display:grid;place-items:center}
+.登录卡{background:var(--栏);border:1px solid var(--边);border-radius:10px;
+  padding:28px 30px;width:330px;text-align:center}
+.登录卡 h1{margin:0 0 4px;font-size:20px}
+.登录卡 p{margin:0 0 18px}
+.登录卡 .副标{color:var(--次要);font-size:12px}
+.登录卡 input{width:100%;margin-bottom:12px}
+.登录卡 button{width:100%;background:var(--绿);color:#fff;padding:9px;border-radius:6px}
+.登录卡 button:hover{background:var(--绿亮)}
+.提示{color:var(--红);font-size:12px;min-height:16px;margin:10px 0 0}
+
+/* ---------- 骨架 ---------- */
+.壳{height:100%;display:flex;flex-direction:column}
+.顶栏{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:10px;
+  padding:0 12px;background:var(--页面底);border-bottom:1px solid var(--边)}
+.品牌{font-weight:600}
+.图标钮{width:26px;height:26px;border-radius:5px;color:var(--次要);
+  display:inline-grid;place-items:center;line-height:1}
+.图标钮:hover{background:var(--toolPendingBg);color:var(--字)}
+/* 嵌在“会话”行里的迷你版：不能拤高整行 */
+.图标钮.小{width:20px;height:20px;font-size:13px;line-height:1;padding:0}
+.状态{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--次要)}
+.状态 i{width:8px;height:8px;border-radius:50%;background:var(--次要);display:inline-block}
+.状态.绿 i{background:var(--绿)} .状态.黄 i{background:var(--黄)} .状态.灰 i{background:var(--dim)}
+/* 门楟这颗灯现在是个按钮：得让人看得出能点、点时有反馈，否则它跟装饰分不出来。 */
+button.状态{padding:2px 5px;border-radius:5px}
+button.状态:hover{color:var(--字);background:var(--卡片底)}
+button.状态:focus-visible{outline:1px dashed var(--次要);outline-offset:2px}
+button.状态:active{transform:translateY(1px)}
+button.状态:disabled{opacity:.55;cursor:progress}   /* 正在探测/重连：拿不准它反没反应比拿不准它能不能点更坑 */
+
+.主体{flex:1;display:flex;min-height:0}
+
+/* ---------- 左栏 ---------- */
+/* 两栏宽度走 CSS 变量：拖分隔条只改 body 上的 --lw/--rw 一处，栏和 flex 基宽不会各说各话。 */
+.左栏{width:var(--lw);flex:0 0 var(--lw);background:var(--页面底);border-right:1px solid var(--边);
+  display:flex;flex-direction:column;min-height:0}
+/* 分隔条：看着 4px，但 touch-action:none 是手机上能拖的命门——
+   不写它浏览器会把 pointer 判成页面滚动直接抢走，手机上就拖不动。 */
+.分隔条{flex:0 0 4px;background:transparent;cursor:col-resize;touch-action:none;
+  position:relative;transition:background .12s}
+.分隔条:hover,.分隔条.拖{background:var(--绿亮)}
+/* 收起时把栏连同它的分隔条一起摘掉：留一条 4px 空条只能让人误点。 */
+body.收左 #左栏,body.收左 #条左,body.收右 #右栏,body.收右 #条右{display:none}
+/* 拖拽中全局禁止选字：不然一拖就刷出一片蓝色选中，看着像坏了。 */
+body.正在拖{user-select:none;cursor:col-resize}
+.工具行{display:flex;align-items:center;gap:6px;padding:8px}
+/* 新建/刷新 已从搜索框前挪到会话列表之后（跟它们作用的对象放一起） */
+/* 新建/刷新 已内联到“会话”行右侧，样式见 .列表头 那组（不占独立行） */
+.工具行 input{flex:1;min-width:0;font-size:12px;padding:5px 8px}
+.分段{display:flex;gap:6px;padding:0 8px 8px}
+.段{flex:1;padding:5px;border-radius:5px;background:var(--底);border:1px solid var(--边);
+  color:var(--次要);font-size:12px}
+.段.选{background:var(--选背);border-color:var(--绿);color:var(--绿亮)}
+.列表头{display:flex;align-items:center;gap:6px;padding:5px 10px 3px;font-size:12px;color:var(--次要)}
+#列表计数{margin-left:auto}
+.列表动作{display:inline-flex;align-items:center;gap:2px}
+.会话列表{flex:1;overflow:auto;padding:0 6px 10px}
+/* 行样式只这一条（原来 506 行另起一条重复声明 cursor/position，已合并进来）。
+   padding-right 给行末「…」让位，圆点在行首。 */
+.会话{padding:8px 34px 8px 10px;border-radius:6px;border-left:2px solid transparent;cursor:pointer;position:relative}
+
+/* 左栏会话列表的行内结构（母版＝会话托管表）：主行＝名称＋托管标记，次行＝存档名。
+   这几条原本一条都没有，所以行渲染出来是裸 div，看着就像"列表没做出来"。 */
+.会话列表 .会话{margin:0 0 2px}
+.会话列表 .会话主{display:flex;align-items:center;gap:6px}
+.会名{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.会态{font-size:11px;color:var(--次要);white-space:nowrap}
+.会态.在{color:var(--绿亮)}
+.会档{display:block;font-size:11px;color:var(--次要);opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 定位闪：刷新会话列表(Nid) 滚到某一条时闪一下。长列表里光靠滚过去看不出「到哪儿了」，
+   跟跳转轨那条 跳闪 是同一个道理。 */
+.会话.定位闪{animation:会话定位闪 1.2s ease-out 1}
+@keyframes 会话定位闪{0%{background:var(--toolSuccessBg)}100%{background:none}}
+/* 删除钮：平时藏起来，悬停才给位——避免“随手一点就删”；给卡片右侧留白免得盖住名字 */
+.会话:hover{background:var(--卡片底)}
+.会话:hover .菜单钮{opacity:1}
+/* 操作菜单入口：平时藏起来避免误点，hover 才现身；卡片右侧留白免得压住会话名 */
+.菜单钮{position:absolute;top:5px;right:6px;opacity:0;font-size:14px;line-height:1;
+  padding:2px 5px;border-radius:4px;color:var(--次要);background:var(--底);transition:opacity .12s}
+.菜单钮:hover{color:var(--字)}
+/* 手机上没有 hover：上面那条 .会话:hover 让 ⛛ 永远不显形，长按于是成了唯一入口。
+   这里两个条件并列而不是只写 hover: none——部分手机浏览器/触屏本自报支持 hover，
+   只靠一个能力检测就会漏判；pointer: coarse（指针是手指）能接住它们。
+   同时把命中区撤大：原来 14px 字加几个内边距，手指根本按不中。 */
+@media (pointer: coarse), (hover: none){
+  .菜单钮{opacity:.85;top:2px;right:2px;padding:8px 12px;font-size:16px}
+}
+/* 弹层：挂 body 上，不受左栏 overflow 裁切 */
+.菜单{position:fixed;z-index:60;min-width:150px;padding:4px;border-radius:6px;
+  background:var(--底);border:1px solid var(--borderMuted);box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.菜单项{display:block;width:100%;text-align:left;padding:5px 8px;border-radius:4px;
+  background:transparent;border:0;color:var(--字);font:inherit;cursor:pointer}
+.菜单项:hover{background:var(--selectedBg)}
+.菜单项.禁用{opacity:.5;cursor:help}   /* 用 help 不用 not-allowed：点它会弹一句为什么 */
+.菜单项.禁用:hover{background:transparent}
+.菜单项.危险 .项名{color:var(--error)}
+.菜单项.待确认{background:var(--toolErrorBg)}
+.菜单项.待确认:hover{background:var(--toolErrorBg)}
+.项名{display:block;font-size:13px}
+/* 菜单项只留名称一行（老板定）：说明改挂 title，所以 .项解 已无使用者，删规则不留死样式。 */
+.弹正文{font-size:12.5px;color:var(--次要);line-height:1.6;padding:2px 2px 6px;white-space:pre-wrap;word-break:break-all}
+/* 行内改名：输入框长得跟原来的名字一样，别一编辑就跳版 */
+.改名输入{width:100%;font-size:13px;padding:0 2px;border-radius:3px;
+  background:var(--底);border:1px solid var(--绿);color:var(--字);outline:none}
+/* 改名 / 新建主题共用的弹输入框：挂 body 下，不进左栏，所以不受整栅重建影响。
+   字号定在 16px：低于 16 的手机浏览器会自动放大页面聚焦输入框，整个界面跟着跳。 */
+.弹框{position:fixed;left:50%;top:34%;transform:translate(-50%,-50%);z-index:80;
+  min-width:min(260px,86vw);padding:10px;border-radius:6px;background:var(--底);
+  border:1px solid var(--text);
+  /* 一圈宽灰边（2026-11-28 从 13px 减半到 6.5px：老板说太粗。之前的 13px 也是他定的“加宽、提亮、
+     再转白”，这里只动粗细、颜色与“走 box-shadow 不走 border”两条没动——后者不挤圆角也不动内容宽度。
+     颜色仍是冷灰白而不是纯白：纯白在这种深色面板上会抢过标题。改名/新建主题/确认三个框共用，改一处齐变。 */
+  box-shadow:0 0 0 6.5px var(--muted), 0 8px 24px rgba(0,0,0,.55)}
+/* 背后再压一层遮罩：光靠灰边还不够，后面的聊天内容一花眼就找不到该读哪儿。
+   inset 开负值是为了让这层从卡片里长出去盖住整屏；pointer-events:none 是必须的，
+   不然这层会接住点击，「点弹层外面就关掉」会当场失效（目标会变成卡片自己）。 */
+.弹框::before{content:'';position:fixed;inset:-100vmax;z-index:-1;
+  background:rgba(6,10,14,.62);pointer-events:none}
+/* 确认框比输入框宽一档：删除会话那几句后果说明塞进 260px 会竖成一长条。 */
+.弹框.弹宽{min-width:min(380px,90vw)}
+/* 破坏动作的确认钮沿用 .菜单项.待确认 那套红底：跟「取消」一眼分开，不靠文字长度区分。 */
+.弹按钮 button.危险{background:var(--toolErrorBg);border-color:var(--toolErrorBg);color:var(--error)}
+.弹按钮 button.危险:hover{background:var(--toolErrorBg)}
+.弹题{display:block;font-size:13px;margin-bottom:6px}
+.弹框 .改名输入{display:block;margin-bottom:8px;font-size:16px;padding:4px 6px}
+.弹按钮{display:flex;gap:6px;justify-content:flex-end}
+.弹按钮 button{padding:6px 14px;border-radius:4px;background:var(--selectedBg);border:1px solid var(--borderMuted);
+  color:var(--字);font:inherit;font-size:13px;cursor:pointer}
+.弹按钮 button:hover{background:var(--selectedBg)}
+/* 派活弹窗（2026-11-28）：挑一份 sessions 下没被用着的会话文件给那个新起的进程。
+   外观继续用 .弹框 那一套（同一条白灰边、同一层遮罩），这里只补列表、翻页行与工具条。 */
+.派活窗{min-width:min(430px,94vw)}
+.派活列{max-height:min(46vh,340px);overflow:auto;display:flex;flex-direction:column;gap:3px;margin:2px 0 6px}
+.派活项{padding:5px 8px;border-radius:5px;border:1px solid var(--selectedBg);background:var(--底);
+  cursor:pointer;display:flex;flex-direction:column;gap:1px}
+.派活项:hover{background:var(--卡片底)}
+/* 选中靠绿描边＋底色，不靠打勾：点了只算选中，真挂档还得按下面「派这一份」。 */
+.派活项.选中{border-color:var(--绿);background:var(--toolSuccessBg)}
+.派活项.灰{opacity:.55;cursor:default}
+.派活项.灰:hover{background:var(--底)}
+.派活名{font-size:13px}
+.派活小{color:var(--次要);font-size:11.5px;word-break:break-all}
+.派活页{display:flex;gap:6px;align-items:center;justify-content:space-between;
+  font-size:12px;color:var(--次要);margin-bottom:6px}
+.派活页 button{padding:3px 9px;border-radius:4px;background:var(--selectedBg);border:1px solid var(--borderMuted);
+  color:var(--字);font:inherit;font-size:12px;cursor:pointer}
+.派活页 button[disabled]{opacity:.35;cursor:default}
+/* 「派这一份」是这一步的主操作，跟「关闭／新建」分一下色（沿用 绿 那个调子，不开第三套颜色） */
+.弹按钮 button.主{background:var(--toolSuccessBg);border-color:var(--success);color:var(--success)}
+.弹按钮 button.主:hover{background:var(--toolSuccessBg)}
+.弹按钮 button.主[disabled]{opacity:.4;cursor:default}
+/* 标题处的主题下拉框：只在「主题」页出现，替掉原来那几个字 */
+.主题选{max-width:140px;font-size:12px;padding:1px 4px;border-radius:4px;background:var(--底);
+  border:1px solid var(--borderMuted);color:var(--字);outline:none}
+.会话.选{background:var(--选背);border-left-color:var(--绿)}
+.会话 .名{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 副行（托管中·pi/agent／未托管／仅登记）原来 11px：比正文小两档，手机上几乎要掰着看。
+   提到 13px——它仍然是“次要”信息（颜色已经灰了、字号也仍小于会话名），但不该读到费力。 */
+.会话 .副{font-size:13px;color:var(--次要);margin-top:2px}
+.会话 .副.托管{color:var(--绿亮)}
+
+/* ---------- 中央 ---------- */
+.中央{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+/* 回底浮标：位置由 JS 量的 --输入高 定（键盘弹起、输入区长高都跟得上），不会压住发送钮。 */
+.回底{position:absolute;right:18px;bottom:calc(var(--输入高, 96px) + 10px);z-index:6;
+  padding:6px 12px;border-radius:999px;background:var(--边);border:1px solid var(--边);
+  color:var(--字);font-size:12px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.回底:hover{background:var(--卡片底)}
+.时间线{flex:1;overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:2px}
+.泡{max-width:96%;padding:6px 10px;border-radius:10px;white-space:pre-wrap;word-break:break-word;
+  font-size:var(--字号);line-height:var(--行高)}  /* 正文字号统一读 --字号（跟 pi 的等宽栈），要改只改 app.css 顶部那一处 */
+/* 自己发的话保留卡片感：一眼能分辨“这是我说”还是“这是 Pi 说”。 */
+.泡.我{align-self:flex-end;background:var(--toolSuccessBg);border:1px solid var(--toolSuccessBg);margin:6px 0}
+/* Pi 不再画成一张卡片：无边框、无底色、不圆角。以前每一轮一个带边框的盒子，
+   中间栏就变成“一叠小卡片”，读起来不像对话而像工单列表。
+   宽度用 stretch：flex-start 会把盒子缩到内容那么宽，而一轮里最宽的往往只是
+   一个「✓ edit」小标签，整段回答于是被挤成 90px 的一竖条。 */
+.泡.pi{align-self:stretch;max-width:100%;background:none;border:none;border-radius:0;padding:1px 0}
+/* 连续同一个说话人时只给第一个挂名字：原来每行都顶一个灰“Pi”，
+   一屏七八个 Pi 字样，既吵又看不出这些其实是同一轮里的东西。 */
+.泡.pi + .泡.pi .谁{display:none}
+.泡 .谁{display:block;font-size:12.5px;color:var(--次要);margin-bottom:2px}
+/* 自己发的话，名字挑到气泡**右上角**：这种气泡本来就贴右，名字却贴在左上，
+   读起来名字和话是错开的。右贴右才对得上——名字就是这条的右上角标签。 */
+.泡.我 .谁{text-align:right}
+.泡.系统{align-self:center;background:none;color:var(--次要);font-size:13px;padding:2px}
+.泡.错{align-self:stretch;max-width:100%;background:var(--toolErrorBg);border:1px solid var(--toolErrorBg);color:var(--error);padding:6px 10px;border-radius:8px;margin:4px 0}
+/* 空正文就别顶一个“…”：每来一个工具事件就开一个气泡，正文从来是空的，
+   于是一屏挂六个省略号，看着像卡住了。占位只在“正在流式输出”时才有意义
+   （.光标 由 msg_start 加、msg_end 去掉），输完的空调空气泡直接不显示。 */
+/* 不再放“…”占位：顶部那行状态（托管中·在想／在输出）已经把“Pi 正在动”说清了，
+   气泡里再挂一个省略号是重复信息；而输完的空气泡还挂着它，更像卡住。
+   所以空正文一律不显示，流式输出中的光标交给 .光标:after 那个 ▋ 去表“还活着”。 */
+.气泡体:empty{display:none}
+/* 工具活动改成“左边一道细竖线 + 次要色一行字”，不再是灰底方框：
+   它是对话里的旁白，不该比正文更抢眼。展开时才给一层底，把“我在看细节”这件事说清。 */
+.卡{margin:2px 0;border:none;border-left:2px solid var(--边);border-radius:0;background:none;font-size:13px;color:var(--次要)}
+.卡>summary{padding:1px 8px;cursor:pointer;color:var(--次要)}
+.卡>summary:hover{color:var(--字)}
+.卡[open]{background:var(--底);border-radius:0 6px 6px 0}
+.卡 pre{margin:0;padding:6px 8px;max-height:220px;overflow:auto;white-space:pre-wrap;font-size:12px}
+.光标:after{content:"▋";color:var(--绿);animation:闪 1s steps(2) infinite}
+
+/* 身份 + 退出 挑到左栏最底下：与会话列表同一个空问，门楟不再被两头各占一块宽度。
+   flex:0 0 auto 是必须的——不锁死就会被上面的会话列表（flex:1）挤扁、半淹在滚动区里。 */
+.栅脚{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 10px;border-top:1px solid var(--边);font-size:13px}
+.栅脚 .次要{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes 闪{50%{opacity:0}}
+
+/* ---------- 输入区 ---------- */
+.输入区{flex:0 0 auto;border-top:1px solid var(--边);background:var(--页面底);padding:10px 14px}
+/* 一排：回形针 + 文字 + 发送。align-items:flex-end 是关键——文字长到多行时，
+   两个钮贴在最后一行的两侧，所以无论多高，回形针看起来都在“左下角”。 */
+.输入行{display:flex;align-items:flex-end;gap:4px}
+/* 发言框是一个整体：待发图、正文、按钮同长在一个带边框的框里（老板定：缩略图要在发言框**内**）。
+   所以边框从 textarea 挑到容器上：否则图排在框外，一眼就像“附在下面的附件”。 */
+.发言框{display:flex;flex-direction:column;gap:4px;border:1px solid var(--边);border-radius:8px;
+  background:var(--底);padding:4px 8px}
+.发言框:focus-within{border-color:var(--绿)}
+/* 框内就不该再套一层边框，否则框中框；获焦也不另变色，整框已经亮了。 */
+.发言框 textarea{flex:1;border:none;background:transparent;padding:0;resize:none;max-height:180px;line-height:var(--行高);font-size:var(--字号);
+  min-height:calc(1em * 1.5)}  /* 默认就一行字高：只有真写了多行才长，不预先占高分 */
+.发言框 textarea:focus{border:none;outline:none}
+/* 两个按钮外面那层“包”全去掉（老板定：底色块太难看）。但扁平过头会看不出能按，
+   所以靠极浅的一层悬停底 + 手型光标来担“我是按钮”这件事。 */
+.发送钮{flex:0 0 auto;width:26px;height:24px;padding:0;border:none;background:transparent;border-radius:6px;
+  color:var(--绿);font-size:14px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.发送钮:hover{background:rgba(255,255,255,.07);color:var(--绿亮)}
+/* 发送键不可用时靠 .禁用 而不是 disabled（见 更新发送可用性 里那段：真 disabled 不发 click，
+   手机上又拿不到 title，就只剩下的一个看不懂的灰图标）。所以禁用态样式也得跟着换选择器，
+   否则灰不了；光标用 help 不用 not-allowed——点它是会弹原因的。 */
+.发送钮.禁用{color:var(--次要);opacity:.45;cursor:help}
+.发送钮.禁用:hover{background:transparent}
+.参数行{display:flex;align-items:center;gap:8px;margin-top:8px}
+.徽标{font-size:12px;background:var(--底);border:1px solid var(--边);border-radius:12px;padding:2px 9px}
+
+/* ---------- 右栏（栏位骨架：只管这一栏摆在哪、多宽、怎么收，内容待重写）---------- */
+.右栏{width:var(--rw);flex:0 0 var(--rw);background:var(--页面底);border-left:1px solid var(--边);
+  display:flex;flex-direction:column;min-height:0}
+.右栏体{flex:1;overflow:auto;padding:10px}
+
+/* ---------- 待发图与灯箱 ---------- */
+/* 回形针在左下角（老板定：手机上不能粘贴，带图进来的主路就要在最顺手的角落）。
+   手机点它会拉起系统选图器，相册里切好的截图直接勾选就行。 */
+.回形钮{flex:0 0 auto;width:26px;height:24px;padding:0;border:none;background:transparent;border-radius:6px;
+  color:var(--次要);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.回形钮:hover{background:rgba(255,255,255,.07);color:var(--字)}
+/* 待发图已在发言框内：横向排、横向滚，不拉高整框（框内最多两行就该滚动）。 */
+.待发图{display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;padding:0}
+/* 没图时必须真消失：上面那条 display:flex 会把浏览器默认的 [hidden]{display:none} 盖掉，
+   于是空图排也占一排——发言框白白多出一行高，这就是“框太高”的根。 */
+.待发图[hidden]{display:none}
+.图片{position:relative;flex:0 0 auto;width:96px}
+.图片缩{width:96px;height:72px;object-fit:cover;border-radius:5px;border:1px solid var(--边);background:var(--底);cursor:zoom-in;display:block}
+.图片名{display:block;font-size:10px;color:var(--次要);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.图片删{position:absolute;top:-6px;right:-6px;width:20px;height:20px;padding:0;line-height:16px;border-radius:50%;
+  border:1px solid var(--边);background:var(--toolErrorBg);color:var(--error);font-size:14px;cursor:pointer}
+.图片删:hover{background:var(--toolErrorBg)}
+.气泡图排{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+/* 缩略块的宽高由 attach.js 按图片原始尺寸算（见 .灯箱 那段的 singleFit 注），CSS 只给边框。
+   原先这里是 max-width:220/max-height:180：一张 1080×8000 的长截图被压成 24×180 的一根线，
+   等于没预览。object-fit:cover 配合 JS 算出的裁剪位（长图取顶部、宽图取左侧）。 */
+.气泡图{border-radius:6px;border:1px solid var(--边);cursor:zoom-in;display:block;object-fit:cover;background:var(--底)}
+/* 灯箱：默认整图适应屏幕，**点图切原始尺寸**，图比屏大时遮罩自己滚（截图里的字只有原尺寸看得清）。
+   ★照搬 <参考工程> 的 #lb：居中不能用 flex——flex 容器里子项比容器大时，超出顶部那截滚不回去
+   （ scrollTop 到不了负值），人就没法看图的开头。改成块级 + margin:auto + overflow:auto。 */
+.灯箱{position:fixed;inset:0;z-index:120;background:rgba(4,7,11,.92);padding:10px;overflow:auto;overscroll-behavior:contain;cursor:zoom-out}
+.灯箱 img{display:block;margin:auto;max-width:calc(100vw - 20px);max-height:calc(100vh - 20px);object-fit:contain;border-radius:6px;background:var(--底);cursor:zoom-in}
+.灯箱 img.灯箱原{max-width:none;max-height:none;cursor:zoom-out}
+.灯箱关{position:fixed;top:14px;right:16px;width:34px;height:34px;padding:0;border-radius:50%;
+  border:1px solid var(--边);background:var(--selectedBg);color:var(--字);font-size:20px;cursor:pointer}
+.灯箱关:hover{background:var(--selectedBg)}
+/* 设置面板：门楟 ⚙ 打开。放在 body 下、fixed 铺满，不受栏位 overflow 裁切。
+   [hidden] 要显式写法：display:flex 会盖过 hidden 的默认 display:none。 */
+.设置层{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.55);
+  display:flex;align-items:center;justify-content:center}
+.设置层[hidden]{display:none}
+.设置卡{width:min(520px,92vw);max-height:80vh;display:flex;flex-direction:column;
+  background:var(--栏);border:1px solid var(--边);border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.设置头{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--边);font-weight:600}
+/* 只给模型夹撑宽：那里有张宽表（模型／上下文／最大输出／能力），用户与帮助维持原来的窄尺寸。
+   别给 width 加 transition：页面在后台（切走的窗口、无头页）时过渡不推进，宽度会卡在起点，
+   「明明生效了却量不出来」这种事排查一次够本了。 */
+.设置卡.宽{width:min(880px,94vw)}
+/* 选择夹（老板 2026-12-05 令）：夹条贴在 设置头 下沿。选中那颗跟 设置体 同底色、用 margin-bottom:-1px
+   压掉夹条那条下边框，看上去就是「这颗连着下面这块」——不另加颜色，跟着主题走。 */
+.设夹{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--边);flex:0 0 auto}
+.设夹钮{appearance:none;background:none;border:1px solid transparent;border-bottom:none;
+  border-radius:6px 6px 0 0;padding:7px 14px;margin-bottom:-1px;font-size:13px;
+  color:var(--次要);cursor:pointer}
+.设夹钮:hover{color:var(--字)}
+.设夹钮.中{background:var(--标);border-color:var(--边);color:var(--字);font-weight:600}
+.设夹页[hidden]{display:none}
+/* min-height 是给选择夹用的：没有它，从「帮助」（字多）切到「用户」（字少）面板会上下蹿。 */
+.设置体{overflow:auto;padding:6px 12px;min-height:320px}
+.设置行{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--卡片底);font-size:13px}
+.设置名{flex:0 0 84px;color:var(--次要)}
+/* user-select:all 是有意的：这些值多半要拄去提问，整段一点就全选。 */
+.设置值{flex:1;word-break:break-all;user-select:all}
+.设置脚{color:var(--次要);font-size:12px;padding:10px 2px 8px;line-height:1.6;white-space:pre-line}
+/* 设置面板里的卡片小标题与动作排（2026-12-04 加「用户」卡片：改昵称／改登录名／换密码）。
+   卡与卡之间只靠这一行小标题分开——不再往 .设置卡 里再嵌一层边框，一层浮层只该有一个边框。 */
+.设标{display:block;font-size:12px;font-weight:600;color:var(--次要);margin:12px 0 2px;
+  padding-bottom:4px;border-bottom:1px solid var(--边)}
+.设钮排{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;padding:8px 0 2px}
+.设钮排 button{padding:5px 12px;font-size:12.5px;border-radius:4px;
+  background:var(--selectedBg);border:1px solid var(--borderMuted);color:var(--字);cursor:pointer}
+.设钮排 button:hover{background:var(--选背)}
+/* 一句话回执：只在服务端回了原话时占行（改成功了什么、为什么没改成）。写在这儿而不是状态条：
+   面板开着的时候状态条被它盖住了，人盯着的是这张卡。 */
+.设话{display:none;font-size:12px;line-height:1.6;margin:6px 2px 0;word-break:break-all}
+.设话.现{display:block}
+.设话.错{color:var(--红)}
+/* 弹口令框（改密码那三行）：外壳继续用 .弹框 那一套，这里只给每行摆个小标签。
+   输入框本身复用 .改名输入（.弹框 里已经定成 16px，手机上聚焦不会把页面放大）。 */
+.口令行{display:flex;align-items:center;gap:8px}
+.口令行 label{flex:0 0 62px;font-size:12px;color:var(--次要)}
+.口令行 .改名输入{flex:1}
+.占位{color:var(--次要);font-size:12px;text-align:center;margin-top:40px}
+
+/* 窄屏的默认收起交给 JS（只有“从没存过”时才按屏宽决定），用户手动展开的意图必须留得住——
+   CSS 断点赢一次就把人选择抹了。 */
+@media (max-width:820px){
+  .左栏,.右栏{position:absolute;z-index:9;top:44px;height:calc(100% - 44px)}
+  /* 手机上左栏是整列浮起来的抽屉，宽度不该再跟桌面上那个拖动值（--lw，实测 240px）走：
+     240px 在 400px 宽的手机上只盖住一半多，会话名和下面那行「托管中 · pi/agent」都排不下。
+     抽屉就该按视口算，给 82vw（上限 460px，别在平板上铺满到没边）。嫌宽/嫌窄就改这一个数。 */
+  .左栏{left:0;width:min(82vw, 460px);flex:0 0 auto;box-shadow:6px 0 18px rgba(0,0,0,.45)}
+  .右栏{right:0;box-shadow:-6px 0 18px rgba(0,0,0,.45)}
+}
+
+/* Pi 会话分组标题（左栏只读存档区） */
+.分组题{margin:14px 10px 4px;font-size:11px;color:var(--次要);letter-spacing:.5px}
+
+/* 刷新会话时若收录了新存档，⟳ 按钮描一圈边。
+   只加 box-shadow、不加宽高，所以左栏布局不会因此挪动。 */
+.收录提示 { box-shadow: 0 0 0 2px var(--mdLink); border-radius: 6px; }
+
+/* ── 会话卡片副行：状态灯（点它=起/停托管）+ 停止按钮 ── */
+.会话 .副行{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:13px;color:var(--次要)}
+.托管态{display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none;white-space:nowrap}
+.托管态::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+/* 绿=插件已连上并上报心跳；黄=进程起了但还没接入（此时再点会撞 409）；灰=没有进程 */
+.托管态.绿{color:var(--绿亮)}
+.托管态.黄{color:var(--黄)}
+.托管态.灰{color:var(--次要)}
+.托管态.不可点{cursor:default;opacity:.85}
+/* 停止按钮常驻而不是"有进程才出现"：布局不跳，禁用态还能回答"为什么点不动" */
+.停止钮{border:1px solid var(--边);background:transparent;color:var(--次要);border-radius:4px;
+  font-size:10px;line-height:1.5;padding:0 6px;cursor:pointer;flex:none}
+.停止钮:hover{color:var(--红);border-color:var(--红)}
+.停止钮.禁用{opacity:.35;cursor:default}
+.停止钮.禁用:hover{color:var(--次要);border-color:var(--边)}
+.附属{opacity:.75}
+/* 链路断开必须比"没选会话"更像故障，所以单独给红 */
+.状态.红 i{background:var(--红)}
+
+/* 图标钮（☰ ⚙ ⋯ ⏻ ⟳）原来跟着 --次要 走：深色底上发灰，加上 ☰ ⚙ 这种细笔画符号，几乎糊成一团。
+   提到接近正文色——尺寸、位置、hover 一律不动，只让它看得清。
+   写在文件末尾是有意为之：同特异度后者胜；而 .图标钮:hover 特异度更高，hover 仍更亮、仍分得出。 */
+.图标钮{color:var(--text)}
+
+/* ── 跳转轨：滚屏右边单独一列，每句我说过的话一个点 ──
+   为什么单独一列而不是浮层：浮层压在浏览器滚动条上，那儿的点击根本到不了 DOM，
+   点上写什么都不管用——现场就是「那么多点都不起作用」。占位就老实占位，18px 换能用。
+   ★点是绝对定位、按「这句在整份档里的比例」摆 top：旧写法是 flex 竖排 + gap，点一个不少，
+     但排的是顺序不是位置，看见第三个点也不知道那是第几句，跳转轨就没意义了。
+     长档里点会密到一堆，所以算 top 时钳在轨内（见 archive.js 的 画跳转轨），不需要本列自己滚。 */
+/* position:relative 兼两职：给 .查看层 当定位父级（它 inset:0 要量这一块的矩形），也给 .跳点 当基准。 */
+.屏区{flex:1;min-height:0;display:flex;gap:2px;position:relative}
+.跳转轨{flex:0 0 18px;position:relative;background:var(--页面底);border-left:1px solid var(--边)}
+.跳点{position:absolute;left:50%;transform:translateX(-50%);width:7px;height:7px;border-radius:50%;
+  background:var(--dim);cursor:pointer;transition:background .12s,width .12s}
+.跳点:hover{background:var(--绿亮);width:13px}
+/* 触屏没有 hover，7px 的手指按不准：粗指针设备给到 24px 列 + 13px 点（还是小圆点，只是好按）。
+   用 pointer:coarse 而不是屏宽断点——平板又宽又是触屏，按宽度判会漏。 */
+@media (pointer: coarse), (hover: none){.跳转轨{flex:0 0 24px}.跳点{width:13px;height:13px}}
+/* 点上的目标闪一下：不然长会话里「跳到了哪」这件事看不出来 */
+.跳到{animation:跳闪 1.2s ease-out 1}
+/* 这一行尾巴上曾经多一段重复的 100% 规则，带一个多余的右花括号（历史粘贴留下的）。
+   多一个右花括号，CSS 从这一行往后全作废：浏览器解析到它就把整条 @keyframes 丢掉，
+   后面的规则也可能连带不生效。现象就是「点跳转轨上的点，目标不闪」——动画名认不出来。
+   留一份就够。另：本文件里写注释时别把花括号当字面文字写进去——看着没事，
+   但把整文件的花括号一对就全乱，下个人会去改一个好端端的规则。 */
+@keyframes 跳闪{0%{background:var(--toolSuccessBg);outline:1px solid var(--绿亮)}100%{background:none;outline:1px solid transparent}}
+
+
+/* 「+」是文字不是图标：给一点字号并居中，别让它贴着框底沉下去。 */
+.加号{font-size:18px;line-height:1;justify-content:center;align-items:center;display:inline-flex}
+
+/* ── 查看层：「我的发言 / 只读存档」浮在滚动屏之上的独立一层 ──
+   盖住整个 .屏区（时间线 + 跳转轨），但到 输入区 为止——看着历史还能接着发言。
+   这一层自己**不滚**：滚动只发生在下面的 .查看体 里，所以标题栏、搜索框、范围下拉天然不动，
+   比原先挂在时间线里那条 sticky 可靠得多（sticky 只钉得住栏自己，钉不住它被整块滚走）。
+   z-index:8 压在 .回底(6) 之上——翻历史时那颗回底浮标不该冒头；
+   手机上抽屉式左栏(9) 仍在它上面，点开 ☰ 照样能收放栏位。
+   实心底色 + 一道投影，是为了让人一眼看出这是盖在滚动屏上面的另一层，不是接着列表往下排的内容。 */
+/* 灰边宽度就一个旋钮：--灰边。老板 2026-11-18「杠边加宽变灰，以免看不出是打开独立窗口」，
+   以后要再宽/再窄，只改这一个数，inset 和灰边自动跟着走、不会错位。 */
+.查看层{--灰边:12px;position:absolute;inset:var(--灰边);z-index:8;display:flex;flex-direction:column;
+  background:var(--底);border:1px solid var(--text);border-radius:8px;overflow:hidden;
+  /* 第一层是宽灰环（走 box-shadow 不走 border：不挤圆角、不占内容宽度），第二层托出高度。
+     配色抄提示框 .弹框 那圈冷灰 var(--muted)（只有颜色同源，宽度各有各的旋钮：这里是 --灰边，别当成同一个数）：同一款冷灰，界面上就该只有一种「这是浮起来的窗口」。 */
+  box-shadow:0 0 0 var(--灰边) var(--muted), 0 10px 26px rgba(0,0,0,.55)}
+/* 手机上 24px 的边太吃宽度（窄屏整屏才多宽），收成 7px：还看得出是窗口，但不挤正文。 */
+@media (max-width:820px){.查看层{--灰边:7px}}
+.查看层[hidden]{display:none}   /* 上面 display:flex 会顶掉 [hidden] 的 UA 样式，必须自己写 */
+
+/* ── 查看层顶栏：标题 / 搜索 / 只看我说 / 计数 / 关闭 ──
+   flex:0 0 auto 定死在层顶，不参与 .查看体 的滚动：查看器动辄上千行，
+   搜索框一跟着滚走就等于没有了。 */
+.查看栏{flex:0 0 auto;display:flex;align-items:center;gap:8px;
+  padding:8px 10px;background:var(--栏);border-bottom:1px solid var(--边)}
+/* 「我的总结 ▾」是按钮、不是标题字：五个动作收进菜单后，标题就是唯一入口，
+   得看着能点（有边框、有手型），又不能抢正文的视觉重量。
+   不复用 .菜单钮：那个是会话卡片 hover 才现身的绝对定位小钮（opacity:0），
+   拿过来标题会直接从栏上消失——这种坑只能靠注释钉住。 */
+.查看题钮{flex:0 1 auto;min-width:0;max-width:38%;display:inline-flex;align-items:center;gap:5px;
+  padding:4px 10px;border-radius:6px;border:1px solid var(--边);text-align:left;
+  background:var(--底);color:var(--字);font-size:13px;cursor:pointer}
+.查看题钮:hover{background:var(--toolPendingBg)}
+/* 「我的发言 · 会话「xxx」· 数据库里 473 条（不是读存档文件）」这种长标题必须自身可收缩、
+   内部截断，▾ 单独一个 span 才不会被 ellipsis 吃掉。 */
+.查看题钮 .题名{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.查看题钮 .题标{flex:0 0 auto;opacity:.65}
+.查看题{font-size:13px;max-width:30%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.查看搜{flex:1;min-width:60px;padding:5px 8px;border-radius:6px;border:1px solid var(--边);
+  background:var(--底);color:var(--字);font-size:14px}
+.查看只{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--次要);white-space:nowrap}
+.查看计数{font-size:12px;color:var(--次要);white-space:nowrap}
+.查看关{flex:0 0 auto;padding:4px 10px;border-radius:6px;border:1px solid var(--边);
+  background:var(--底);color:var(--字);font-size:13px;cursor:pointer}
+.查看关:hover{background:var(--toolPendingBg)}
+.查看体{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:10px 14px}
+.查条{white-space:pre-wrap;word-break:break-word;font-size:var(--字号);line-height:var(--行高)}
+/* [hidden] 是 UA 样式，被 .查条 这类 flex 子项的显示规则盖住就"关不掉"——这坑踩过，写死一条 */
+.查条[hidden]{display:none}
+.查题{font-size:12px;color:var(--次要)}
+.查条.我{border-left:2px solid var(--绿);padding-left:8px}
+/* ── 查看器的勾选与删除（只有「我的发言」会用到）──
+   勾选框走绝对定位：.查条 本身是带 pre-wrap 的块级正文流，
+   把它改成 flex 会连带动了「看存档」的排版，而那边根本不需要勾选。 */
+.查条.可勾{position:relative;padding-left:26px}
+.查选{position:absolute;left:2px;top:3px;margin:0;cursor:pointer;accent-color:var(--success)}
+/* 勾选框平时是 hidden 的（要开「可以多选」才出来）：跟 .查条 同一类坑，flex/定位子项
+   的显示规则会盖掉 UA 的 [hidden]，这里钉死一条，别让"关掉了还露半个勾"。 */
+.查选[hidden]{display:none}
+.查看删{flex:0 0 auto;padding:4px 10px;border-radius:6px;border:1px solid var(--边);
+  background:transparent;color:var(--字);font-size:13px;cursor:pointer;white-space:nowrap}
+.查看删:disabled{opacity:.4;cursor:default}
+/* 第一下只变红问一句（原地二次确认），1.5 秒内再点才真做 */
+.查看删.危险{border-color:var(--error);background:var(--toolErrorBg);color:#fff}
+.查看已选{color:var(--warning);white-space:nowrap}
+
+/* ── 我的总结 编辑器 ──
+   .总结文 必须带 min-height:0：它在 .总结单（flex 列）里当伸缩项，
+   不写这一句 textarea 会顶开整块浮层、自己反而不滚。 */
+.总结单{display:flex;flex-direction:column;gap:8px;min-height:0}
+.总结题{flex:0 0 auto;padding:7px 10px;border-radius:6px;border:1px solid var(--边);
+  background:var(--底);color:var(--字);font-size:14px}
+.总结文{flex:1 1 auto;min-height:0;resize:none;padding:10px 12px;border-radius:8px;
+  border:1px solid var(--边);background:var(--底);color:var(--字);
+  font-size:var(--字号);line-height:var(--行高);font-family:inherit;white-space:pre-wrap;word-break:break-word}
+.总结文:focus,.总结题:focus{outline:none;border-color:var(--success)}
+/* 转入总结的挑框：复用 .弹框，只补一下拉——字号定 16px 跟 .弹框 .改名输入 对齐，
+   低于 16 的手机浏览器会自动放大页面去聚焦输入框。 */
+.挑总结{display:block;width:100%;margin-bottom:8px;padding:4px 6px;font-size:16px;border-radius:3px;
+  background:var(--底);border:1px solid var(--绿);color:var(--字);outline:none}
+.查空{font-size:13px;color:var(--次要);padding:8px 2px}
+
+.查看组{flex:0 1 auto;max-width:30%;padding:4px 6px;border-radius:6px;border:1px solid var(--边);
+  background:var(--底);color:var(--字);font-size:13px}
+
+/* 状态条 智能体此刻状态。颜色是老板定的：挂着绿、在跑橙红、等你黄；在跑**不闪**
+   （它不要求人动手），全场只有 等你 会闪。错误永不画成橙红点：橙红只表示"在跑"。 */
+.状态条{display:flex;align-items:center;gap:8px;padding:5px 12px;font-size:12px;
+  color:var(--muted);border-bottom:1px solid rgba(255,255,255,.06);flex:0 0 auto}
+.状态条[hidden]{display:none}   /* 上面 display:flex 会顶掉 [hidden] 的 UA 样式，必须自己写 */
+.状点{width:9px;height:9px;border-radius:50%;flex:0 0 auto;box-sizing:border-box}
+.状不在场{border:1.5px solid var(--muted);background:transparent}
+.状挂着{background:var(--success)}
+.状在跑{background:var(--error)}
+.状等你{background:var(--warning);animation:状闪 1.6s ease-in-out infinite}
+@keyframes 状闪{0%,100%{opacity:1}50%{opacity:.22}}
+@media (prefers-reduced-motion:reduce){.状等你{animation:none;outline:2px solid rgba(255,214,10,.5)}}
+.状文{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.状细{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 「撤回」只挂在阶段 1（已落库、还没发给智能体）的自己气泡上，是应急出口，
+   不该比要读的话更抢眼：灰底、小一号、贴着气泡右下角单独占一行。
+   故意不用 position:absolute：长发言会把最后一行字压在按钮底下，压到就是误点。 */
+.撤回钮{display:block;margin:2px 2px 0 auto;padding:1px 8px;border-radius:4px;
+  border:1px solid var(--dim);background:rgba(10,16,22,.6);color:var(--muted);
+  font:inherit;font-size:12px;line-height:1.5;cursor:pointer}
+.撤回钮:hover{background:var(--toolPendingBg);color:var(--字);border-color:var(--muted)}
+
+/* 列表行上的动作钮（现在只有「可撤回」那份清单在用）。跟气泡上那枚 .撤回钮 同一套长相：
+   灰底、小一号、贴行尾。它是"挑一条去办"，不是正文的一部分，不能比要读的话抢眼。 */
+.查行钮{display:block;margin:4px 0 0 auto;padding:2px 12px;border-radius:4px;
+  border:1px solid var(--dim);background:rgba(10,16,22,.6);color:var(--muted);
+  font:inherit;font-size:13px;line-height:1.5;cursor:pointer}
+.查行钮:hover{background:var(--toolPendingBg);color:var(--字);border-color:var(--muted)}
+.查行钮:disabled{opacity:.45;cursor:default}   /* 正在办：灰着，但不消失，位置不跳 */
+/* 第一下点完的「等第二下」状态：变红、文案换成一句问话，1.5 秒不点就自己退回原名。
+   配色跟 .查看删.危险 / 弹菜单 危险项同一款，界面上「这一下还没真做」只该有一种长相。 */
+.查行钮.危险,.撤回钮.危险{border-color:var(--error);background:var(--toolErrorBg);color:#fff}
+
+/* 起会话与拉起中（M0 第 4 步）：贴着会话列表放，动作就挨着它的对象 */
+.起会话框{display:flex;align-items:center;gap:6px;padding:6px 8px;border-top:1px solid var(--边)}
+.起会话框 input[type=text]{flex:1;min-width:0;font-size:12px;padding:5px 8px}
+.拉起中区{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px 8px;font-size:12px}
+.拉起项{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--边);border-radius:5px;padding:1px 3px 1px 7px}
+.拉起名{color:var(--次要);white-space:nowrap}
+.拉起名.退{color:var(--syntaxString)}
+
+/* 右键菜单（左栏会话行）。灰项＝这批还没后端的动作，不假装能用 */
+/* ★背景必须是实色：这里原先写的是 var(--卡)，而 --卡 从来没定义过
+   （:root 只有 --底/--栏/--边/--字/--次要）。CSS 碰上不认识的 var() 会让整条
+   background 直接失效，菜单就成了一块透明玻璃，压在左栏文字上看不清（老板 11-22 截图）。
+   取 var(--卡片底)：比 --栏(var(--卡片底)) 亮一档，菜单看着是「浮在上面」而不是长在上面。 */
+#右键菜单{position:fixed;z-index:99;display:none;background:var(--卡片底);border:1px solid var(--borderMuted);border-radius:12px;padding:6px;min-width:200px;box-shadow:0 14px 34px rgba(0,0,0,.55)}
+#右键菜单 a{display:block;padding:8px 11px;border-radius:9px;cursor:pointer;font-size:13px;white-space:nowrap}
+#右键菜单 a:hover{background:var(--selectedBg)}
+#右键菜单 a.灰{opacity:.4;cursor:not-allowed}
+/* 行末「…」＝打开操作菜单的入口（老板 2026-11-20），靠右摆，与右键菜单同一个 */
+.会更多{position:absolute;right:7px;top:6px;padding:1px 9px;border-radius:8px;color:var(--次要);font-weight:700;letter-spacing:1px}
+.会更多:hover{background:var(--selectedBg);color:var(--字)}
+
+/* 状态大圆点：四色＝未托管(灰) 空闲(绿) 忙(橙红) 等待审查(黄)。颜色只表达这一件事，
+   掉线(有进程无上报) 不另开第五色，靠 title 说明，免得界面颜色失控。 */
+.会话主{display:flex;align-items:center;gap:9px}
+i.点{width:13px;height:13px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 0 3px rgba(255,255,255,.07)}
+/* 类名也中文化（老板：英文看不懂）。灰＝未托管，也是「有进程但无上报」的兜底色，真话在 title 里 */
+.点.未托管{background:var(--dim)}.点.空闲{background:var(--success)}.点.忙{background:var(--error)}.点.等待审查{background:var(--warning)}
+
+/* 圆点移到行首：先看见状态，再读名称。名称只是"有没有会话文件"的附属，所以外部接入的
+   无档进程用灰字占位，不编名字。 */
+.会话主 .会名{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.会名.灰字{color:var(--次要);font-style:normal}

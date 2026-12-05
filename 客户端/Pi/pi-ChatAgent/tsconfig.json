@@ -1,0 +1,27 @@
+{
+  "$comment": "只为类型检查存在：pi 装载扩展走 jiti 转译，不跑 tsc，本文件不进运行时。这台机 2026-11-28 实测没有独立 tsc，要类型检查就临时 npx typescript，或把 paths 那行换成本机的 pi 包位置。",
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023"],
+    "strict": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    // @types/node 本机没装在插件目录，但 pi 自带一份——指过去，不然整个 index.ts 从第一行
+    // 就报「找不到 process/console/setTimeout/node:fs」那一大片假错（跟上面 paths 同一个口径：
+    // 本文件只为类型检查存在，不进运行时，换机器改这两行就行）。
+    // ★下面两处 <npm 全局根> 是占位符：Windows 上通常是 C:\Users\<你>\AppData\Roaming\npm，
+    //   Linux/macOS 上跑 `npm root -g` 拿。不占位就没法把开发机路径带进仓库。
+    "typeRoots": [
+      "<npm 全局根>/node_modules/@earendil-works/pi-coding-agent/node_modules/@types"
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@earendil-works/pi-coding-agent": ["<npm 全局根>/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts"]
+    }
+  },
+  "include": ["index.ts", "pi_event.d.ts"]
+}

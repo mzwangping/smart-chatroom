@@ -1,0 +1,5 @@
+# 一律禁止 git 改换行。
+# 原因：本项目 .bat 必须是 GBK+CRLF 无 BOM（构建/部署脚本还会硬校验活动码页 936），
+#       Windows 上装的 Git 缺省 core.autocrlf=true，clone 出来 .bat 会变 LF 而直接不可用。
+# * -text ＝ 不识别为文本、不做任何换行转换，仓库里存什么字节，工作区就出什么字节。
+* -text

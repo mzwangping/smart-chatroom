@@ -1,0 +1,31 @@
+# ── 构建 / 运行产物 ──────────────────────────────────────────────
+bin/
+data/
+logs/
+sessions/
+attachments/
+tmp/
+*.exe
+*.pid
+*.log
+*.db
+*.db-wal
+*.db-shm
+pi_event.node.bak-*
+
+# 注：客户端\Pi\pi-ChatAgent\pi_event.node 与 服务端\embed\sqlite3secure.dll
+#     是**刻意入库**的两个二进制——多数机器没有 llvm-mingw，缺前者插件只能退化到
+#     文件锁轮询；后者是 go:embed 的硬依赖，缺了 exe 连库都开不了。
+
+# ── 本地开发文档（不随仓库发布）────────────────────────────────
+/实施记录.md
+/交接.md
+/进度交接.md
+/待处理问题.md
+/方案.md
+/方案补充.md
+/备份说明.txt
+/AGENTS.md
+
+# 插件侧的开发文档（含开发机路径与兄弟项目引用，不随仓库发布）
+**/pi-ChatAgent/*.md

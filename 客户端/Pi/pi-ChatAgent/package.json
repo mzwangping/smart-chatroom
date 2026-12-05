@@ -1,0 +1,11 @@
+{
+	"name": "pi-chatagent",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	}
+}
