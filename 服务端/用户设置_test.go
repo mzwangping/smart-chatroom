@@ -68,7 +68,7 @@ func Test用户卡片三件事(t *testing.T) {
 		if _, 错误 := 改登录名(甲, "lao wang"); 错误 == nil {
 			t.Error("登录名带空格该被拒（登录时怎么敲都是问题）")
 		}
-		if 案, 错误 := 改登录名(甲, " Usera2 "); 错误 != nil || !strings.Contains(案, "usera2") {
+		if 案, 错误 := 改登录名(甲, " UserA2 "); 错误 != nil || !strings.Contains(案, "usera2") {
 			t.Fatalf("改登录名失败或没归一小写：%v / %s", 错误, 案)
 		}
 		// ★★最关键的一条：旧名查不到、新名查得到，而且 ID 没变。

@@ -1,6 +1,6 @@
 // M0 第 4 步：服务端起 Pi 会话进程。
 //
-// 形态借鉴 <开发机>\tmp\拉起探针（张三已实测跑通的那套），落实方案 §4.2.1 七条 +
+// 形态借鉴 <旧工程目录>\tmp\拉起探针（老板已实测跑通的那套），落实方案 §4.2.1 七条 +
 // §4.2.2（Job Object 只当加分项，收摊主手段是 taskkill /T /F）+ §5.2.6（会话文件由服务端钉，
 // 路径经环境变量交给插件）+ §5.2.5（★绝不传任何主题参数）。
 //
@@ -38,8 +38,9 @@ const (
 
 // 起会话参数 全部由服务端算好，插件侧只需两个环境变量（§5.2.5：没有任何主题参数）。
 type 起会话参数 struct {
-	会话目录   string // --session-dir
-	会话文件全名 string // --session，同时经 CHATROOM_SESSION_FILE 交给插件钉档（§5.2.6）
+	会话目录   string // 只经 PI_CODING_AGENT_SESSION_DIR 交给 pi（命令行不带参数，见下面那条定版）
+	会话文件全名 string // 给「托管会话」用：经 CHATROOM_SESSION_FILE 告诉插件这是为哪份档起的，
+		//   并在起成功后 挂待装 —— 进程第一次上报时转成切档令，让它真把那份装进 TUI（见 切会话.go）
 	插件入口   string // 配置「插件目录」算出来的那条路径，只当历史字段与日志文案用，**现在不再当 -e 传给 pi**
 	服务地址   string // CHATROOM_URL
 	皮路径    string // 空＝从 PATH 找 pi.cmd
@@ -115,7 +116,7 @@ func 该摊真身(默认可见 bool) bool { return !默认可见 }
 // 三格实测（2026-11-21 20:51~20:55，CREATE_NO_WINDOW，同一条命令只换目标）：
 //
 //	C:\...\Temp\piq.bat         不引号 → ✔ 2 秒上报 #94
-//	<开发机>\pi诊断\启动Pi.bat  不引号 → ✔ 2 秒上报 #95（★中文无罪）
+//	<诊断脚本目录>\启动Pi.bat  不引号 → ✔ 2 秒上报 #95（★中文无罪）
 //	D:\...\智能聊天室(新版)\bin\…  不引号 → ✘（( ) 被 start 当命令块语法咬断）
 //	同上但标题写成 "会话 甲"      → ✘（Go 按 Win32 argv 规则转义内嵌引号，cmd 解析坏）
 //
@@ -373,6 +374,13 @@ func 起启动脚本进程() (*起的进程, error) {
 	程序, 参数 := 启动脚本命令行(路径)
 	命令 := exec.Command(程序, 参数...)
 	命令.Dir = 锚.工程根
+	// ★这条路什么都不注入（见 插件地址.go：它对服务端唯一的认知通道就是 服务器参数.txt），
+	//   所以更不能让父进程的环境原样漏下去。服务端只要是从某个 pi 会话里派生出来的——开发时
+	//   太常见：在 Pi 会话里跑脚本起开发服——它身上就带着 CHATROOM_URL、CHATROOM_SESSION_FILE、
+	//   CHATROOM_ONLINE_DIR 这些**别人家的**值；插件那侧环境变量优先级最高，一把盖掉
+	//   服务器参数.txt。实测 2026-12-13 13:33：文件明明写 127.0.0.1:38411，「＋」起的 pi 却注册到
+	//   127.0.0.1:38410（生产），开发服等 30 秒超时关窗，人只看到「进程起了但永远不在线」。
+	命令.Env = 剥外来环境(os.Environ())
 	命令.SysProcAttr = 窗口创建参数(true) // 新控制台，与 visible 那条同一套；绝不叠 CREATE_NO_WINDOW
 	// 三条标准流一概不接（接了 pi 就退化成 print 模式，见 该摊真身 那一大段）。
 	打启动现场(命令, 起会话参数{工程根: 锚.工程根, 标题: "智能体", 默认可见: true})
@@ -421,7 +429,7 @@ func 盯启动(会话ID int, 起 *起的进程) {
 		}
 		if 起.真身Pid > 0 {
 			// ★会话ID<=0 是点「+」只起进程那一路：服务端没建档，不能拿 0 去 按会话ID取——
-			//   那会碰上「等派活」区里某条同样 会话ID=0 的行，把别人的 pid 按上去，杀进程就杀错了。
+			//   那会碰上无档区里某条同样 会话ID=0 的行，把别人的 pid 按上去，杀进程就杀错了。
 			if 会话ID > 0 && 设托管进程ID(会话ID, 起.真身Pid) {
 				日志f("起会话 会话#%d 拉起侧记下真身 pid=%d（壳pid=%d）—— 插件上报身份时拿它对归属", 会话ID, 起.真身Pid, 起.壳Pid)
 			} else if 会话ID > 0 {
@@ -585,7 +593,7 @@ func 从env取(env []string, 键 string) string {
 // ★单独成函数就为了能被测住：pi 命令行是零参数定版（§4.1），这些名字就是服务端与插件之间
 //   唯一的配置通道，少一枚的报错长得像「插件没装」，最难查。漏 PI_CODING_AGENT_SESSION_DIR
 //   更阴——会话照样起得来、界面照样在线，只是档悄悄落回 ~/.pi/agent/sessions 那个 cwd 桶，
-//   我们钉在运行根下的那份永远 0 字节（存档打不开、派活挑不到真档）。
+//   我们钉在运行根下的那份永远 0 字节（存档打不开、切会话时挑不到真档）。
 func 起会话环境变量(p 起会话参数) []string {
 	return []string{
 		"CHATROOM_URL="+p.服务地址,
@@ -603,6 +611,27 @@ func 起会话环境变量(p 起会话参数) []string {
 		// ★与 取会话锚点 里 设在线锁目录 同一个算法，两边漂不开就判不了活。
 		"CHATROOM_ONLINE_DIR="+filepath.Join(p.工程根, "tmp", "在线锁"),
 	}
+}
+
+// 剥外来环境 把「我们这套通道」的环境变量整个摘掉，其余原样保留（顺序不动）。
+// 只用于 启动智能体 那条不注入的路：不给它值，也别让别人家的值冒充成给它值。
+// 名单与 起会话环境变量／插件 那两侧同源：CHATROOM_* 是服务端↔插件的通道，
+// PI_CODING_AGENT_SESSION_DIR 是 pi 认会话根的通道（带着它，会话档会悄悄落到别的运行根下）。
+func 剥外来环境(env []string) []string {
+	要剥 := map[string]bool{
+		"CHATROOM_URL": true, "CHATROOM_URL_LOCK": true, "CHATROOM_URL_LOCK_PID": true,
+		"CHATROOM_SESSION_FILE": true, "CHATROOM_ONLINE_DIR": true, "CHATROOM_TITLE": true,
+		"CHATROOM_PI_ID_SEED": true, "PI_CODING_AGENT_SESSION_DIR": true,
+	}
+	出 := make([]string, 0, len(env))
+	for _, 条 := range env {
+		号 := strings.Index(条, "=")
+		if 号 > 0 && 要剥[条[:号]] {
+			continue
+		}
+		出 = append(出, 条)
+	}
+	return 出
 }
 
 // 取注入变量 只挑我们自己加的那几个（其余是 os.Environ() 继承来的几百字节，摊出来没意义）。

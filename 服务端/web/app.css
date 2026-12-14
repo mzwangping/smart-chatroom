@@ -13,6 +13,7 @@
   --text:#dee0e1; --muted:#9da5a9; --dim:#7e888e; --accent:#a798d7;
   --border:#5fa8cc; --borderAccent:#a08ed5; --borderMuted:#768186;
   --success:#68b78d; --error:#ea7f81; --warning:#cd9a22;
+  --审核黄:#ffd63a; /* ★只给状态3（等你审核）用：--warning 是暗橙金，跟「忙」那档摆一起分辨不出来（老板 2026-12-10 令） */
   --thinkingText:#96a0a4; --thinkingHigh:#9776e5; /* pi 里思考是紫调 + 斜体 */
   --selectedBg:#213b49; --userMessageBg:#213b49; --userMessageText:#dee0e1;
   --toolPendingBg:#34383a; --toolSuccessBg:#254131; --toolErrorBg:#5b282a;
@@ -140,6 +141,14 @@ body.正在拖{user-select:none;cursor:col-resize}
 .会态{font-size:11px;color:var(--次要);white-space:nowrap}
 .会态.在{color:var(--绿亮)}
 .会档{display:block;font-size:11px;color:var(--次要);opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 会话行第二行：左边存档名（或「还没会话文件」），右边摆**上下文使用**（老板 2026-12-06 定：
+   每个有智能体的选项第二行显示「70.3%/268k」）。数字用等宽数字，否则每拍刷新时字在跳。 */
+.会二{display:block;font-size:11px;line-height:1.35}
+/* 第二行只剩上下文使用（存档文件名那一档 2026-12-06 按老板令淘汰，原来的 .会档 随之删干净） */
+.会上下{font-variant-numeric:tabular-nums;color:var(--dim);opacity:.85}
+/* 左栏第二行那个「等 4m 55s」：它在等结果已经等了多久。拿 黄 是因为这一格要人看一眼的场景
+   就一个——等得太久。数字用等宽，不然每秒跳一位会把整行字推得左右颤。 */
+.会等{font-variant-numeric:tabular-nums;color:var(--黄);margin-left:8px}
 /* 定位闪：刷新会话列表(Nid) 滚到某一条时闪一下。长列表里光靠滚过去看不出「到哪儿了」，
    跟跳转轨那条 跳闪 是同一个道理。 */
 .会话.定位闪{animation:会话定位闪 1.2s ease-out 1}
@@ -200,28 +209,50 @@ body.正在拖{user-select:none;cursor:col-resize}
 .弹按钮 button{padding:6px 14px;border-radius:4px;background:var(--selectedBg);border:1px solid var(--borderMuted);
   color:var(--字);font:inherit;font-size:13px;cursor:pointer}
 .弹按钮 button:hover{background:var(--selectedBg)}
-/* 派活弹窗（2026-11-28）：挑一份 sessions 下没被用着的会话文件给那个新起的进程。
+/* 挑档弹窗（2026-11-28 起用；2026-12-12 只剩 切换会话／会话管理 两张脸）：
    外观继续用 .弹框 那一套（同一条白灰边、同一层遮罩），这里只补列表、翻页行与工具条。 */
-.派活窗{min-width:min(430px,94vw)}
-.派活列{max-height:min(46vh,340px);overflow:auto;display:flex;flex-direction:column;gap:3px;margin:2px 0 6px}
-.派活项{padding:5px 8px;border-radius:5px;border:1px solid var(--selectedBg);background:var(--底);
-  cursor:pointer;display:flex;flex-direction:column;gap:1px}
-.派活项:hover{background:var(--卡片底)}
-/* 选中靠绿描边＋底色，不靠打勾：点了只算选中，真挂档还得按下面「派这一份」。 */
-.派活项.选中{border-color:var(--绿);background:var(--toolSuccessBg)}
-.派活项.灰{opacity:.55;cursor:default}
-.派活项.灰:hover{background:var(--底)}
-.派活名{font-size:13px}
-.派活小{color:var(--次要);font-size:11.5px;word-break:break-all}
-.派活页{display:flex;gap:6px;align-items:center;justify-content:space-between;
+.挑档窗{min-width:min(430px,94vw)}
+.挑档列{max-height:min(46vh,340px);overflow:auto;display:flex;flex-direction:column;gap:3px;margin:2px 0 6px}
+.挑档项{padding:5px 8px;border-radius:5px;border:1px solid var(--selectedBg);background:var(--底);
+  cursor:pointer;display:flex;align-items:flex-start;gap:7px}
+/* 勾选框在文字左边（老板 2026-12-10 令：每行前面加选择框）。宽度钉死、不参与换行，各行才拉得齐。 */
+.挑档项 input[type=checkbox]{flex:none;margin:2px 0 0;width:14px;height:14px;cursor:pointer;accent-color:var(--绿)}
+.挑档项 input[type=checkbox][disabled]{cursor:not-allowed;opacity:.4}
+/* 名称＋那一行小字另包一层：.挑档项 改成横排后，文件名那串要能接着折行，得给个 min-width:0。 */
+.挑档文{display:flex;flex-direction:column;gap:1px;min-width:0}
+/* 最底行最左边的「全选」与「已勾 N 项」（老板 2026-12-10 令：从标题下挑到这里，名字改成「全选」）。
+   全选只管本页；勾选是喂「删除」批删的，跟高亮选中（切换要作用的那一份）互不相干。 */
+.挑档页 input[type=checkbox]{width:14px;height:14px;cursor:pointer;accent-color:var(--绿);flex:none}
+.挑档页 .勾字{color:var(--绿)}
+.挑档项:hover{background:var(--卡片底)}
+/* 选中靠绿描边＋底色，不靠打勾：点了只算选中，真递令还得按下面「切换」。 */
+.挑档项.选中{border-color:var(--绿);background:var(--toolSuccessBg)}
+/* 会话管理那张脸（发言框「＋」→ 会话管理）：没摆那颗递令钮，点行不高亮，光标也别装成可点。 */
+.挑档项.不点{cursor:default}
+.挑档项.灰{opacity:.55;cursor:default}
+.挑档项.灰:hover{background:var(--底)}
+.挑档名{font-size:13px}
+.挑档小{color:var(--次要);font-size:11.5px;word-break:break-all}
+/* 上一页／页码／下一页 一律靠左（老板 2026-12-10 令：下一页往左挪），右边那一截由 .撑 让给动作钮。
+   动作钮并进这条行是因为它原来单占一行，弹框一超出屏幕就掉到屏外，人只看得见分页行。 */
+.挑档页{display:flex;gap:6px;align-items:center;flex-wrap:wrap;
   font-size:12px;color:var(--次要);margin-bottom:6px}
-.派活页 button{padding:3px 9px;border-radius:4px;background:var(--selectedBg);border:1px solid var(--borderMuted);
+.挑档页 .撑{flex:1;min-width:8px}
+.挑档页 button{padding:3px 9px;border-radius:4px;background:var(--selectedBg);border:1px solid var(--borderMuted);
   color:var(--字);font:inherit;font-size:12px;cursor:pointer}
-.派活页 button[disabled]{opacity:.35;cursor:default}
-/* 「派这一份」是这一步的主操作，跟「关闭／新建」分一下色（沿用 绿 那个调子，不开第三套颜色） */
+.挑档页 button[disabled]{opacity:.35;cursor:default}
+/* 「切换」是这一步的主操作，跟「关闭」分一下色（「新建一份并派给它」「派这一份」都随各自那条链退役了）*/
 .弹按钮 button.主{background:var(--toolSuccessBg);border-color:var(--success);color:var(--success)}
 .弹按钮 button.主:hover{background:var(--toolSuccessBg)}
 .弹按钮 button.主[disabled]{opacity:.4;cursor:default}
+/* 动作钮进了 .挑档页 这一行，配色跟着多一份同构的选择器（不扰 弹框 里原有的那些钮）。 */
+.挑档页 button.主{background:var(--toolSuccessBg);border-color:var(--success);color:var(--success)}
+.挑档页 button.主:hover{background:var(--toolSuccessBg)}
+.挑档页 button.主[disabled]{opacity:.4;cursor:default}
+/* 删除钮的“已武装”那一态（老板 2026-12-10 令：不弹确认框，第一次点变红就是提醒，再点一下才算确认）。
+   平时它跟「关闭」同色，红底只属于这个态；超五秒由 JS 自己褪回去。 */
+.挑档页 button.待确认{background:var(--toolErrorBg);border-color:var(--error);color:var(--error);font-weight:600}
+.挑档页 button.待确认:hover{background:var(--toolErrorBg)}
 /* 标题处的主题下拉框：只在「主题」页出现，替掉原来那几个字 */
 .主题选{max-width:140px;font-size:12px;padding:1px 4px;border-radius:4px;background:var(--底);
   border:1px solid var(--borderMuted);color:var(--字);outline:none}
@@ -336,7 +367,7 @@ body.正在拖{user-select:none;cursor:col-resize}
    等于没预览。object-fit:cover 配合 JS 算出的裁剪位（长图取顶部、宽图取左侧）。 */
 .气泡图{border-radius:6px;border:1px solid var(--边);cursor:zoom-in;display:block;object-fit:cover;background:var(--底)}
 /* 灯箱：默认整图适应屏幕，**点图切原始尺寸**，图比屏大时遮罩自己滚（截图里的字只有原尺寸看得清）。
-   ★照搬 <参考工程> 的 #lb：居中不能用 flex——flex 容器里子项比容器大时，超出顶部那截滚不回去
+   ★照搬 <旧工程目录>\智能 的 #lb：居中不能用 flex——flex 容器里子项比容器大时，超出顶部那截滚不回去
    （ scrollTop 到不了负值），人就没法看图的开头。改成块级 + margin:auto + overflow:auto。 */
 .灯箱{position:fixed;inset:0;z-index:120;background:rgba(4,7,11,.92);padding:10px;overflow:auto;overscroll-behavior:contain;cursor:zoom-out}
 .灯箱 img{display:block;margin:auto;max-width:calc(100vw - 20px);max-height:calc(100vh - 20px);object-fit:contain;border-radius:6px;background:var(--底);cursor:zoom-in}
@@ -477,14 +508,35 @@ body.正在拖{user-select:none;cursor:col-resize}
      配色抄提示框 .弹框 那圈冷灰 var(--muted)（只有颜色同源，宽度各有各的旋钮：这里是 --灰边，别当成同一个数）：同一款冷灰，界面上就该只有一种「这是浮起来的窗口」。 */
   box-shadow:0 0 0 var(--灰边) var(--muted), 0 10px 26px rgba(0,0,0,.55)}
 /* 手机上 24px 的边太吃宽度（窄屏整屏才多宽），收成 7px：还看得出是窗口，但不挤正文。 */
-@media (max-width:820px){.查看层{--灰边:7px}}
+/* 手机端（老板 2026-12-06 报：提示一多就没法操作）：这一层原先是 absolute，量的是中间栏那块矩形——手机上中间栏本就窄，面板缩在屏幕正中一块，顶栏「我的总结」被 max-width:38% 压到只装得下一个字（竖排成四行），右边的「共 48 份 · 筛出」直接顶出去。抽屉就该铺满视口：改成 fixed 按屏幕算，顶部让开导航条 44px、底部留 72px 给发言框，z-index 抬过左栏抽屉（它是 9）。顶栏改成允许换行：搜索框、下拉、计数、关闭各摆各的，不再互相挤。★踩过的两个坑留一句：CSS 里只有 斜杠星 那一种注释，写成 双斜杠 会让浏览器把紧跟其后的整个 @media 块当无效 token 丢掉（等于手机端没改过）；而注释正文里再出现一次闭合符，会提前收尾、把后面整张样式表当裸文本丢掉——现场表现是页面全黑。
+*/
+
+
+@media (max-width:820px){
+  .查看层{--灰边:7px;position:fixed;inset:44px 5px 72px 5px;z-index:30}
+  .查看栏{flex-wrap:wrap;gap:6px}
+  .查看题钮{max-width:none;flex:0 0 auto}
+  .查看搜{flex:1 1 110px;min-width:96px}
+  /* 红字提示在手机上最多占两行，多出来的就地滑着看：一个字不抹，但不许把整屏顶下去 */
+  .提示{max-height:3.3em;overflow-y:auto;-webkit-overflow-scrolling:touch;font-size:11px}
+}
 .查看层[hidden]{display:none}   /* 上面 display:flex 会顶掉 [hidden] 的 UA 样式，必须自己写 */
 
 /* ── 查看层顶栏：标题 / 搜索 / 只看我说 / 计数 / 关闭 ──
    flex:0 0 auto 定死在层顶，不参与 .查看体 的滚动：查看器动辄上千行，
    搜索框一跟着滚走就等于没有了。 */
-.查看栏{flex:0 0 auto;display:flex;align-items:center;gap:8px;
-  padding:8px 10px;background:var(--栏);border-bottom:1px solid var(--边)}
+.查看栏{flex:0 0 auto;display:flex;align-items:center;gap:8px;position:relative;
+  padding:8px 42px 8px 10px;background:var(--栏);border-bottom:1px solid var(--边)}
+/* 右上角那颗 ✕：这一层自己的关闭入口（老板 2026-12-07 令：关掉界面的钮要长在界面右上角，
+   而且只管这一层）。原来那是全站右下角一颗常驻的叉，只往 document 派一次 Escape，谁都不真关，
+   却把手机屏幕右下角（正文右下角与滚动条那儿）永久占住——见 app.js 里删掉的那段。
+   绝对定位钉在栏右上角，不排进那排动作钮：窄屏那排会换行，跟着排的 ✕ 会跑到屏幕中间。
+   右边那 42px 是给它的座位，不让第一行末尾的下拉被压到钮底下。 */
+.层关{position:absolute;top:7px;right:8px;width:28px;height:28px;padding:0;
+  border-radius:6px;border:1px solid var(--边);background:var(--底);color:var(--字,#ddd);
+  font-size:15px;line-height:1;cursor:pointer;opacity:.8}
+.层关:hover{background:var(--toolPendingBg);opacity:1}
+.层关:active{background:var(--selectedBg);opacity:1}
 /* 「我的总结 ▾」是按钮、不是标题字：五个动作收进菜单后，标题就是唯一入口，
    得看着能点（有边框、有手型），又不能抢正文的视觉重量。
    不复用 .菜单钮：那个是会话卡片 hover 才现身的绝对定位小钮（opacity:0），
@@ -554,7 +606,7 @@ body.正在拖{user-select:none;cursor:col-resize}
 .状不在场{border:1.5px solid var(--muted);background:transparent}
 .状挂着{background:var(--success)}
 .状在跑{background:var(--error)}
-.状等你{background:var(--warning);animation:状闪 1.6s ease-in-out infinite}
+.状等你{background:var(--审核黄);animation:状闪 1.6s ease-in-out infinite}
 @keyframes 状闪{0%,100%{opacity:1}50%{opacity:.22}}
 @media (prefers-reduced-motion:reduce){.状等你{animation:none;outline:2px solid rgba(255,214,10,.5)}}
 .状文{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -600,14 +652,59 @@ body.正在拖{user-select:none;cursor:col-resize}
 .会更多{position:absolute;right:7px;top:6px;padding:1px 9px;border-radius:8px;color:var(--次要);font-weight:700;letter-spacing:1px}
 .会更多:hover{background:var(--selectedBg);color:var(--字)}
 
-/* 状态大圆点：四色＝未托管(灰) 空闲(绿) 忙(橙红) 等待审查(黄)。颜色只表达这一件事，
-   掉线(有进程无上报) 不另开第五色，靠 title 说明，免得界面颜色失控。 */
+/* 状态大圆点：四色＝未托管(灰) 空闲(绿) 忙(橙红) 等待审查(亮黄)。**颜色只表达这一件事**，
+   掉线(有进程无上报) 不另开第五色，靠 title 说明，免得界面颜色失控。
+   ★等待审查单独用 --审核黄，不拿 --warning：它跟「忙」那一档同屏出现，橙金/橙红分不清就等于没信号。 */
 .会话主{display:flex;align-items:center;gap:9px}
 i.点{width:13px;height:13px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 0 3px rgba(255,255,255,.07)}
 /* 类名也中文化（老板：英文看不懂）。灰＝未托管，也是「有进程但无上报」的兜底色，真话在 title 里 */
-.点.未托管{background:var(--dim)}.点.空闲{background:var(--success)}.点.忙{background:var(--error)}.点.等待审查{background:var(--warning)}
+.点.未托管{background:var(--dim)}.点.空闲{background:var(--success)}.点.忙{background:var(--error)}.点.等待审查{background:var(--审核黄)}
 
 /* 圆点移到行首：先看见状态，再读名称。名称只是"有没有会话文件"的附属，所以外部接入的
    无档进程用灰字占位，不编名字。 */
 .会话主 .会名{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .会名.灰字{color:var(--次要);font-style:normal}
+
+/* ── 挑对象（防发错人，老板 2026-12-06 定）──
+   不止一个智能体能接收时，回车/点发送先弹这张名单：↑↓ 挑、回车发、Esc 取消（话原样留在框里）。
+   手机端没键盘，所以每一项都能直接点，点一下＝选定并发出；点遮罩＝取消。 */
+.挑层{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6)}
+.挑卡{width:min(430px,92vw);max-height:72vh;overflow:auto;background:#14171c;border:1px solid var(--边);border-radius:10px;padding:10px;box-shadow:0 10px 34px rgba(0,0,0,.55)}
+.挑题{font-size:12px;color:var(--次要);margin:2px 4px 8px}
+.挑项{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:7px;cursor:pointer;font-size:13px}
+.挑项.选{background:var(--toolPendingBg,#1f2530);outline:1px solid var(--mdLink,#4a9eff)}
+.挑点{width:8px;height:8px;border-radius:50%;flex:none;background:var(--次要)}
+.挑点.闲{background:var(--绿亮,#3fb950)}
+.挑点.忙{background:var(--黄,#d29922)}
+.挑名{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.挑态{flex:0 0 auto;font-size:11px;color:var(--次要)}
+.挑底{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+.挑钮{border:1px solid var(--边);background:transparent;color:var(--字,#ddd);border-radius:6px;padding:3px 12px;font-size:12px;cursor:pointer}
+.挑钮.主{border-color:var(--mdLink,#4a9eff);color:var(--mdLink,#4a9eff)}
+
+/* 手机右下角那颗常驻的 Esc 叉已按老板 2026-12-07 令删除（连同 app.js 里造它的那段）：
+   它在每屏都占住右下角挡操作，而需要它的那些层如今各有各的关法——查看层右上角那颗 ✕（见上面 .层关）、
+   设置层右上角 #设置关、灯箱 .灯箱关、待办层与模型窗自己的关钮，弹框/菜单/挑框点外面就关。 */
+
+/* 总结那排按钮（↑上移 ↓下移 置顶 置底 打开 新建 取消标记 关闭）：老板 2026-12-06 令——只留按钮、一行摆齐。
+   所以不换行；窄屏放不下就横向滑（比挤成两行、或把字压成竖排都好），钮不许被压扁。 */
+.工排{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.工排::-webkit-scrollbar{display:none}
+.工排 button{flex:0 0 auto}
+.工排 button:disabled{opacity:.35;cursor:not-allowed}
+
+/* 「顺序已存」「已经是这一档第一条了」这类一闪而过的短反馈：桌面上留着（挪完钮总得给个回响），
+   手机上整条不吃位置——长说明已经删了，这几句在窄屏里挤出来的代价比它给的回响值。 */
+@media (max-width:820px){.说句{display:none}}
+
+/* 死等：等过 180 分钟（app.js 死等门槛毫秒）——跟普通"等候中"必须一眼分得开 */
+.会死等{background:#8b1a1a !important;color:#ffecec !important;font-weight:700}
+
+/* ── 模型设置面板的按钮 ────────────────────────────────────────────────────
+   .m行/.m表头/.m编头/.m工具 这些类是 modelset.js 自己起的，app.css 原先一条都没写，
+   于是全局那条 button{border:0;background:none} 直接生效——「添加」「确定」看着就是一行文字，
+   看不出能点。老板 2026-12-13：画成按钮。只加外观，不碰布局（布局靠 js 里的内联宽度）。 */
+.m行 button,.m表头 button,.m编头 button,.m工具{padding:5px 12px;border:1px solid var(--borderMuted);
+  border-radius:4px;background:var(--selectedBg);color:var(--字);font-size:13px}
+.m行 button:hover,.m表头 button:hover,.m编头 button:hover,.m工具:hover{border-color:var(--次要);background:var(--卡片底)}
+.m行 button:disabled,.m编头 button:disabled,.m工具:disabled{opacity:.5;cursor:default}

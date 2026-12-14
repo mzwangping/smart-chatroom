@@ -927,7 +927,7 @@ const 刷新毫秒 = 1200; // 比 pi 心跳（默认 2 秒一跳）慢一倍，�
 
   // ── 实时工具行（事件流 kind=tool）─────────────────────────
   // 形状与落盘后那一行共用同一个 画工具行，区别只在“谁贴上去的”。
-  // 帧：{state:start|update|end, toolCallId, toolName, args, output, isError, durationMs}
+  // 帧：{state:start|update|end, toolCallId, toolName, args, output, isError, durationMs, elapsedMs}
   function 上工具帧(事) {
     if (!现场 || 现场.作废) return;
     let 录;
@@ -947,7 +947,13 @@ const 刷新毫秒 = 1200; // 比 pi 心跳（默认 2 秒一跳）慢一倍，�
       现场.具.set(号, 行);
       插实时(行);
     }
-    if (!行._起) 行._起 = Date.now(); // 走动计时的起点：TUI 那行一开始跑就记 clock，收口才换成实测 durationMs
+    // 走动计时的起点。★插件把“那条工具到它自己发这帧时已经跑了多久”（elapsedMs，跟 pi 界面那行
+    // Elapsed 同一个口径：都从 tool_execution_start 起表）随每帧带上来，这里用它反推起点：
+    //   一是页面刷新后旧帧不回放，拿自己的 Date.now() 起表会把已经跑了 4 分钟的命令从 0 数起；
+    //   二是传输与 120 毫秒节流那点偏差每帧都被抹平一次，不会累积。
+    // 只有插件没给数（老插件、或 update 比 start 先到）才退回“收到第一帧那刻”自己起表。
+    if (typeof 录.elapsedMs === "number" && isFinite(录.elapsedMs)) 行._起 = Date.now() - 录.elapsedMs;
+    else if (!行._起) 行._起 = Date.now();
     if (typeof 录.args === "string" && 录.args) {
       const 象 = 解参数(录.args);
       if (象) 行._象 = 象;
@@ -956,7 +962,10 @@ const 刷新毫秒 = 1200; // 比 pi 心跳（默认 2 秒一跳）慢一倍，�
     if (录.output != null) 行._出文 = String(录.output);
     if (录.state === "end") {
       行._错 = 录.isError === true;
-      行._毫秒 = 录.durationMs != null ? Number(录.durationMs) : undefined;
+      // 收口的终值：pi 量的 durationMs 优先（它随会话档落盘、重载后还在）；那一档 pi 是“没真 execute”
+      // 就不给数（参数没校验过／被拒／消息截断），拿插件自算的 elapsedMs 兜底，不让这一行没时间。
+      行._毫秒 =
+        录.durationMs != null ? Number(录.durationMs) : 录.elapsedMs != null ? Number(录.elapsedMs) : undefined;
       行._收口 = true;
     }
     画工具行内容(行);

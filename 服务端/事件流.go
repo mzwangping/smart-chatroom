@@ -177,6 +177,35 @@ func 短窗重复(身份, 种类, 角色, 内容 string) bool {
 	return false
 }
 
+// ── 重复话 账：同一件事不重复刷屏 ────────────────────────────────────
+//
+// ★老板 2026-12-07 清了满屏的「流增量到达」：一个长回复一秒十几条、心跳 2.5 秒一条，
+//   真正的异常反倒被这些「我还活着」的行埋掉了。探针不能删（删了「插件到底有没有发过来」就看不见），
+//   所以只改它开口的规矩：**状态变了立刻说，没变最多 30 秒说一句**。
+const 重复话间隔 = 30 * time.Second
+
+type 重复话一条 struct {
+	状态 string
+	刻   time.Time
+}
+
+var 重复话 = map[string]重复话一条{}
+var 重复话锁 sync.Mutex
+
+// 值得报 问这一路现在该不该开口，顺手记账。键＝哪一路（带上身份），状态＝这一路现在是什么样
+// （★别把会一直变的 文本长/时刻 塞进去，那样每拍都算「变了」，闸门白装）。
+// 键的基数就是已登记身份的个数，不涨不删，不必怕它长。
+func 值得报(键, 状态 string, 现在 time.Time) bool {
+	重复话锁.Lock()
+	defer 重复话锁.Unlock()
+	旧, 有 := 重复话[键]
+	if 有 && 旧.状态 == 状态 && 现在.Sub(旧.刻) < 重复话间隔 {
+		return false
+	}
+	重复话[键] = 重复话一条{状态: 状态, 刻: 现在}
+	return true
+}
+
 func 处理流增量(响应 http.ResponseWriter, 请求 *http.Request) {
 	_ = 请求.ParseForm() // 没这一行 PostForm 的字段读不到（FormValue 只含 query）
 	// ★先往 std 落一行，让服务端窗口当场显示「插件到底把内容发过来了没有、发的是什么」：
@@ -188,9 +217,11 @@ func 处理流增量(响应 http.ResponseWriter, 请求 *http.Request) {
 	if len(前缀) > 40 {
 		前缀 = 前缀[:40]
 	}
-	日志f("流增量到达：identity=%q kind=%q 文本长=%d 开头=%q",
-		请求.FormValue("identity"), 请求.FormValue("kind"), len(收到), string(前缀))
 	身份 := 请求.FormValue("identity")
+	if 值得报("流增量/"+身份, 请求.FormValue("kind"), time.Now()) {
+		日志f("流增量到达：identity=%q kind=%q 文本长=%d 开头=%q",
+			身份, 请求.FormValue("kind"), len(收到), string(前缀))
+	}
 	if 身份 == "" {
 		回JSON(响应, http.StatusBadRequest, map[string]any{"状态": "错", "原因": "identity 不能为空"})
 		return

@@ -16,7 +16,7 @@ import (
 	"testing"
 )
 
-// 钉死 dll 来源：与实施记录 §12 登记的 md5 一致（源 <驱动来源目录>\GoSQLite模块\data\）。
+// 钉死 dll 来源：与构建脚本登记的 md5 一致（源 <旧工程目录>\Sqlite\GoSQLite模块\data\）。
 const 期望驱动md5 = "25bda322b633ec01b0807a85ab1fbf9b"
 
 func Test内嵌驱动带进来了(t *testing.T) {

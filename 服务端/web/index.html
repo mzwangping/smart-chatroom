@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>智能聊天室</title>
-<link rel="stylesheet" href="/app.css?v=1796400004">
+<link rel="stylesheet" href="/app.css?v=1796400017">
 </head>
 <body>
 
@@ -111,7 +111,7 @@
         <div id="状态条" class="状态条" hidden></div>
       <div class="屏区">
         <!-- 屏区 = 时间线 + 跳转轨 两列横排。跳转轨以前是 absolute 挂在右边缘，
-             结果正好压在浏览器滚动条上：点全被滚动条吃了，一列点成了摆设（老板抓到的）。 -->
+             结果正好压在浏览器滚动条上：点全被滚动条吃了，一列点成了摆设（张三抓到的）。 -->
         <div id="时间线" class="时间线"></div>
         <div id="跳转轨" class="跳转轨" title="我说过话的位置，点一下跳到那儿"></div>
         <!-- 查看层：「我的发言」「只读存档」——浮在滚动屏之上的独立一层，内容全由 app.js 的 开查看器 填。
@@ -138,8 +138,8 @@
                多行时靠 align-items:flex-end 把两个钮贴到底——视觉上仍是“左下角”。
                上一版把按钮单独放一排，白占一行高，与“就一行字高”直接矛盾。 -->
           <button id="加钮" class="回形钮 加号" title="更多：我的发言 / 附件">+</button>
-          <textarea id="输入" rows="1" placeholder="消息...回车发送，Shift+回车换行"></textarea>
-          <button id="发送" class="发送钮" title="发送">▶</button>
+          <textarea id="输入" rows="1" placeholder="消息...回车发送（先确认发给谁），Shift+回车换行"></textarea>
+          <button id="发送" class="发送钮" title="发送（先确认发给谁）">▶</button>
         </div>
         </div>
         <div class="参数行" hidden>
@@ -182,7 +182,7 @@
   </div>
 </div>
 
-<script src="/app.js?v=1796400005"></script>
+<script src="/app.js?v=1796400017"></script>
 <!-- markdown 渲染器：把 Pi 正文里的标题/粗体/表格/代码块画成形，补上网页跟 pi TUI 的显示差距。
      排在这几个前面：chatbox.js 与 archive.js 按名取 window.渲染Markdown，取不到就退回纯文本。
      文件名走 ASCII（同一句注解释在下一行）。 -->
@@ -191,10 +191,10 @@
      chatbox.js 与 archive.js 都按名取 window.滚动跟随，取不到就各自退回旧的兑底判定。 -->
 <script src="/scroll.js?v=2"></script>
 <!-- 发言框必须排在 app.js 之后：它用 app.js 定义的全局助手 取()/提示()。 -->
-<script src="/chatbox.js?v=11"></script> <!-- 文件名走 ASCII：中文名进 URL 要百分号编码，embed 里还匹配不上（实测 404） -->
+<script src="/chatbox.js?v=1796400017"></script> <!-- 文件名走 ASCII：中文名进 URL 要百分号编码，embed 里还匹配不上（实测 404） -->
 <!-- 发言功能菜单（＋）+ 我的发言 + 我的总结。排最后：它覆盖 app.js 给「＋」挂的未接线占位，
      又用 app.js 的 取()/提示()；没加载成功时占位仍会说清「这里没接线」，不会假装有反应。 -->
-<script src="/summary.js?v=13"></script>
+<script src="/summary.js?v=19"></script>
 <!-- 存档查看器（左键点左栏会话行 → 中间栏里读；右键菜单里那个「查看存档」已按老板 2026-11-30 令删掉）。排最后：它用 app.js 的 取()/提示()，
      拿不到脚本时界面会说清「这里没接线」，不假装有反应。 -->
 <script src="/archive.js?v=14"></script>
@@ -212,6 +212,18 @@
      自成一套（同 resview.js 的走法）。后端见 服务端/模型设置.go，路由 POST /模型设置。
      排在 app.js 之后：它填的是 app.js 的 开设置面板 现摆的容器。文件名走 ASCII（同上，中文名实测 404）。 -->
 <script src="/modelset.js?v=51"></script>
+<!-- 待办事务（2026-12-06）：发言框「＋」菜单里的一项，整块功能就一个 #待办层 div。
+     读的是**本会话 Pi 进程自己那张任务表**（会话文件里最后一条 rpiv-todo-state 快照），
+     同 pi TUI 上那块「Todos (0/2)」，只读——表归 Pi。服务端口径：待办查看.go / POST /会话待办。
+     菜单项由 summary.js 摆，它只递 window.开待办事务()，谁缺了另一块都不崩。
+     样式自己注（同 resview.js 的走法）。文件名走 ASCII（中文名进 URL 要百分号编码，
+     embed 里还匹配不上，实测 404）。 -->
+<script src="/todos.js?v=2"></script>
+<!-- 发言框两件顺手事（2026-12-07）：↑／↓ 挑最近的发言（存 localStorage），打「/」列命令。
+     命令面板只递别人的入口：施工单→todos.js、总结→summary.js、发言→summary.js、设置→app.js，
+     谁缺了它只提一句不崩；Pi 指令那一类（/停止处理 /结束进程 /重新加载 /新建会话）只填进框、
+     等人回车，判据一头在插件 命令表。排最后：它要用上面几块递出来的 window 入口。样式自己注。 -->
+<script src="/cmdpal.js?v=1"></script>
 
   <!-- 兼容锚点：这几处控件已从界面上摘掉（动作收进右键菜单、名字留空自动），
        但 app.js 里仍按 id 取它们并当对象用。留成 hidden 是为了任何路径都取到东西，

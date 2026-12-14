@@ -1,5 +1,5 @@
 // 模型设置 —— 设置面板（⚙）里那张「模型」卡片的后端（老板 2026-12-05 令：参考
-// <参考工程>\DeepSeek Harness 的自定义模型界面，做一个给 Pi 配模型的功能，比如这台机器
+// <DeepSeek目录> Harness 的自定义模型界面，做一个给 Pi 配模型的功能，比如这台机器
 // 上 8080 那个本地模型）。
 //
 // 【改的是谁的文件】Pi 的用户配置根（<agent-dir>，见 pi 文档 configuration.md）下两个文件：
@@ -406,9 +406,12 @@ func 读模型配置() (*模型清单, error) {
 
 // ── 写：字段级合并，保住界面上没摆的字段 ─────────────────────────────────────
 
-// 提供商号正则 照 pi 文档 customRouteHint：以小写字母开头，后面小写字母、数字、点、下划线、短横线。
-// ★数字开头不行：`8080` 这种号会被后面的鉴权逻辑当成环境变量名一类东西，而且与 pi 自己的约定不一致。
-var 提供商号正则 = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+// 提供商号正则 原本照 pi 文档 customRouteHint：只收小写字母开头。老板 2026-12-11 把口径改了：
+// 提供商 ID 就直接用分类名（「分类＝提供商」），而分类名里有大写（Strata、Deepseek）也有中文，
+// 所以这里放开到「字母（含中文）或下划线开头」，后面字母、数字、. _ - 都行。
+// ★仍然禁止数字开头：`8080` 这种号会被后面的鉴权逻辑当成环境变量名一类东西。
+// ★仍然禁止空格：这个号要拼进 pi 的 /model 提供商号／模型号 里，带空格就没法打。
+var 提供商号正则 = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}._-]{0,63}$`)
 
 // 容量数字 认 268288 / 256K / 1M / 128k 这几种写法。界面允许人写 K/M，存盘一律纯数字——
 // Pi 的 contextWindow 要的是整数，别把「256K」原样写进去赌它认。
@@ -441,13 +444,478 @@ var 协议白名单 = map[string]string{
 	"mistral-conversations": "Mistral Conversations",
 }
 
-// 存提供商 把一个提供商写进 models.json。表单只交它看得见的那几项，其余字段以磁盘上那一条
-// 为底保留；models[] 按 id 对齐合并，同理。返回一句给人看的文案。
-func 存提供商(号 string, 表 map[string]string) (string, error) {
+// ── 模型组：三家 harness 共用的「一家提供商」表达 ────────────────────────
+//
+// 界面表单 → 组自表单（只管校验与组装，不碰盘）→ 一个 模型组 → 这一家的落盘函数。
+// Pi 的落盘函数就是下面这支 写Pi配置文件；以后接 OpenCode／DeepSeek 就再加
+// 写OpenCode配置文件／写DeepSeek配置文件（放 模型设置多工具.go），**收的都是同一个 模型组**，
+// 只有「拆成各家文件格式」那一步分头写（老板 2026-12-12 令：上游只有一份表达，
+// 别每接一家就把校验与字段对照重写一遍）。
+//
+// ★通用字段只放三家都有的概念。某一家特有的键（Pi 的 compat／cost／thinkingLevelMap、
+//
+//	OpenCode 的 package、DeepSeek 的 YAML 结构）不进通用字段：落盘函数以磁盘上那一条为底，
+//	界面上没摆的键原样留住。
+type 模型组 struct {
+	ID   string // 这一家自己的号（界面上「提供商 id」那一格，聊天室里它＝分类名）
+	原键   string // 盘上现在叫哪个键；改了 id 或 名称 就跟这个不同，空＝新建
+	名称   string // 显示名；空＝这一格不写
+	地址   string // 已去尾斜杠、已过 URL 形状检查；空＝不动
+	协议   string // 线格式；空＝不动（内置提供商就靠这个「不动」）
+	密钥   string // 空＝不动；"-"＝清掉；其余＝新值（已过 ASCII 检查）
+	分类   string // 聊天室的分组名（Pi 不认这个键，见 分类字段名）
+	模型列表 []模型条目 // 界面上那张表；交了模型 为 false 时不看它
+	新建   bool   // 盘上原本没这一家；由落盘函数读盘后回填
+
+	// 下面三个开关只管一件事：这一格「没交」与「交了空值」不是一回事。
+	// 没交＝原值不动（脚本只改地址时走这一路）；交了空值＝人真清掉了（分类、名称都是）。
+	交了分类 bool // 区分「没交这一格＝原值不动」与「交了空串＝清除」
+	交了名称 bool // 同一条规矩：没交就别拿空名重算提供商键，否则等于替人改了名
+	交了模型 bool // 界面交了模型列表（空数组也算：那是「模型全删了」）
+
+	放行无密钥 bool // 界面上被 缺密钥的 拦过一次、人明确点了「没有密钥，照样保存」才带这个（见 写Pi配置文件）
+}
+
+// 模型条目 一条模型记录要记全的那 11 项（老板 2026-12-12 数界面上那两块定的）。
+// ★关键：所属提供商那 5 项**每条模型自己带着**，不靠去父级查——「是不是同一个模型」得
+//
+//	拿一条记录自己就能分辨（同一个模型 ID 挂在另一家、另一地址下面就是另一个模型），
+//	而且 OpenCode 是 providers→models 两层、DeepSeek 那份是平铺的，把 11 项摊平在条目上，
+//	各家拼自己的格式时才不用回头找爹。
+//
+// 以后 Pi 多出个新参数（界面上多摆一格），这里加一项、各家落盘函数各写一行就通了。
+type 模型条目 struct {
+	// —— 提供商那 5 项（同一家每条重复，故意的）——
+	提供商号 string // id
+	提供商名 string // name（显示名）
+	地址   string // baseUrl
+	协议   string // api
+	密钥   string // apiKey；空＝不动，"-"＝清掉
+	// —— 模型这 6 项 ——
+	ID   string
+	显示名  string
+	上下文  string // 原样写法：268288／256K／1M；折成整数是各家落盘函数自己算（Pi 用 容量数字）
+	最大输出 string
+	推理   bool
+	图片   bool
+}
+
+// 摊平 把提供商那 5 项盖到每一条模型上（同一个组里提供商字段永远同一个值）。
+// 组自表单 末尾已经调过一次；读盘那一路（读成 模型组）也走它，两边交出去的记录一样齐。
+func (组 *模型组) 摊平() []模型条目 {
+	出 := make([]模型条目, 0, len(组.模型列表))
+	for _, 条 := range 组.模型列表 {
+		条.提供商号 = 组.ID // 号只有一个（分类名）；名称每行可以不一样，别拿组级的去盖
+		// ★条目自己填了地址就用自己的：同一分类下摆 8079／8080／8082 三个端口，
+		//   改其中一格不能把另外两条一起改掉（只有「获取可用模型」那一手才把一批填成同一个地址）。
+		if 条.提供商名 == "" {
+			条.提供商名 = 组.名称
+		}
+		if 条.地址 == "" {
+			条.地址 = 组.地址 // 新建一行还没填：拿提供商地址当个开头
+		}
+		if 条.协议 == "" {
+			条.协议 = 组.协议
+		}
+		if 条.密钥 == "" {
+			条.密钥 = 组.密钥
+		}
+		出 = append(出, 条)
+	}
+	return 出
+}
+
+// 组自表单 把界面那套表单字段收成一个 模型组。校验全在这儿：ID 形状、URL 形状、协议白名单、
+// 分类长度、密钥 ASCII、模型行的必填与重名与容量写法——原先散在 存提供商 与 合并模型 两处，
+// 收拢到这一支，三家才共用同一道门。
+// ★只管校验与组装，不读盘：「这家在盘上有没有」得读了盘才知道，留给各家的落盘函数。
+func 组自表单(号 string, 表 map[string]string) (*模型组, error) {
 	号 = strings.TrimSpace(号)
 	if !提供商号正则.MatchString(号) {
-		return "", fmt.Errorf("Provider ID 要用小写字母开头的标识（小写字母、数字、. _ - 都行），现在这个「%s」不行", 号)
+		return nil, fmt.Errorf("Provider ID 要用字母（中文也行）或下划线开头，后面接字母、数字、. _ - 都可以，现在这个「%s」不行", 号)
 	}
+	组 := &模型组{ID: 号, 原键: strings.TrimSpace(表["原提供商ID"])}
+	// 界面上被拦过一次、人点了「没有密钥，照样保存」才会带这一格；不带就一律拦（见 缺密钥的）。
+	组.放行无密钥 = strings.TrimSpace(表["密钥放行"]) == "1"
+	地址 := strings.TrimRight(strings.TrimSpace(表["API地址"]), "/")
+	if 地址 != "" {
+		if 错误 := 看URL像话(地址); 错误 != nil {
+			return nil, 错误
+		}
+		组.地址 = 地址
+	}
+	if 协议 := strings.TrimSpace(表["API协议"]); 协议 != "" {
+		if _, 在 := 协议白名单[协议]; !在 {
+			return nil, fmt.Errorf("不认识 API 协议 %s（能选：%s）", 协议, 协议清单())
+		}
+		组.协议 = 协议
+	}
+	if 交了, 在 := 表["名称"]; 在 {
+		组.交了名称 = true
+		组.名称 = strings.TrimSpace(交了)
+	}
+	组.密钥 = strings.TrimSpace(表["API密钥"])
+	// 密钥最终要进 HTTP 头（Authorization: Bearer …），Node 的头只认 Latin1。
+	// 填了中文密钥：保存能成、界面看不出问题，Pi 要到发请求那一刻才炸（实测报
+	// Cannot convert argument to a ByteString）。所以在写盘前就拒掉，别让人把雷埋进配置。
+	if 组.密钥 != "" && 组.密钥 != "-" {
+		if 位, 字, 有 := 首个非ASCII(组.密钥); 有 {
+			return nil, fmt.Errorf("API密钥 第 %d 个字符是 %q，不是可见 ASCII：Pi 会把它塞进 Authorization 头，"+
+				"Node 只接受 Latin1，要到发请求时才报错。本地端点随手填个 ASCII 占位值就行（比如 placeholder）", 位, 字)
+		}
+	}
+	// 分类跟「名称」不同：**没交这一格＝原值不动**，交空串才清除——以后别的调用方
+	// （其它程序的适配器）不关心分组，不该连带把人的分类抹掉。
+	if 交了, 在 := 表["分类名"]; 在 {
+		组.交了分类 = true
+		类 := strings.TrimSpace(交了)
+		if len([]rune(类)) > 分类最长 {
+			return nil, fmt.Errorf("分类名 太长了（%d 字，最多 %d 字）：它是分组标题，不是模型名", len([]rune(类)), 分类最长)
+		}
+		组.分类 = 类
+	}
+	列, 错误 := 解析表单模型(表["模型JSON"])
+	if 错误 != nil {
+		return nil, 错误
+	}
+	组.模型列表 = 列
+	组.交了模型 = strings.TrimSpace(表["模型JSON"]) != ""
+	组.模型列表 = 组.摊平() // 交出去的每一条都自带那 11 项（提供商那 5 项跟着走）
+	return 组, nil
+}
+
+// 存提供商 界面上点「保存」那条路的入口：收表单 → 交给 Pi 的落盘函数。
+// 真正写盘的都在 写Pi配置文件 —— 那是「一家 harness 一支」的那一支；以后
+// OpenCode／DeepSeek 各配一支自己的，上游这两行走同样的路。
+func 存提供商(号 string, 表 map[string]string) (string, error) {
+	组, 错误 := 组自表单(号, 表)
+	if 错误 != nil {
+		return "", 错误
+	}
+	return 写Pi配置文件(组)
+}
+
+// Pi提供商键 Pi 配置文件里 providers 下那个键名（老板 2026-12-12 定）：**id＋名称 直连**，
+// id=Strata、名称=8080 → 键＝Strata8080。★两处一样时只取一份：各家 harness 里 id 与显示名
+// 常常同值，照拼就成了 StrataStrata；名称留空同理只取 id。
+// 这条规则属于「Pi 这一家」，所以写在这支落盘函数旁边，不进 模型组 那套通用表达。
+func Pi提供商键(组 *模型组) string {
+	号, 名 := 去空白(组.ID), 去空白(组.名称)
+	if 名 == "" || strings.EqualFold(名, 号) {
+		return 号
+	}
+	return 号 + 名
+}
+
+// Pi内置提供商 Pi 自己认得的提供商 id。写进 models.json 时它们只是「覆盖项」（比如把内置提供商
+// 拄到代理后面），id 一个字都不能动——Pi 按这个键找回自带的模型目录与鉴权。所以这一类不参与
+// 「id＝分类名＋端口」的自动命名，也不卡「新建必须带分类」。来源：pi 1.9.0 docs/models.md 与各提供商目录。
+var Pi内置提供商 = map[string]bool{
+	"anthropic": true, "openai": true, "openai-codex": true, "azure-openai-responses": true,
+	"google-generative-ai": true, "google-vertex": true, "xai": true, "groq": true, "mistral": true,
+	"deepseek": true, "moonshot": true, "kimi": true, "minimax": true, "zai": true, "cerebras": true,
+	"together": true, "cohere": true, "perplexity": true, "typesafe": true, "openrouter": true,
+	"cloudflare-workers-ai": true, "vercel-ai-gateway": true, "opencode": true, "opencode-go": true,
+	"baseten": true, "github-copilot": true,
+}
+
+func 是内置提供商(号 string) bool {
+	return Pi内置提供商[strings.ToLower(strings.TrimSpace(号))]
+}
+
+// 归一 只用来比分类：小写、去掉空格与 - _。界面上 Strata／strata／STRATA_ 都该算同一类。
+func 归一(串 string) string {
+	种 := strings.ToLower(strings.TrimSpace(串))
+	return strings.NewReplacer(" ", "", "\t", "", "-", "", "_", "").Replace(种)
+}
+
+// 去空白 名称是给人看的，本来就能带空格（「本机 8080」），而 providers 的键不能有空格：拼之前剔掉。
+func 去空白(串 string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(串)), "")
+}
+
+// 定位提供商 找盘上哪一条就是「这一家」。顺序：界面交回的原键 → 按 id 反查 → 就当新键。
+// 为什么光比键不够：键＝id＋名称，改了任一个键就变，不反查的话改个显示名会在配置里
+// 多出第二条（旧的那条还赖着）。反查靠「键 截掉名称 就是 id」；只有唯一一条截得上才算，
+// 撞了两条宁可当新建，也不能猜错去改别人那一家的配置。
+func 定位提供商(原始 map[string]any, 号, 原键 string) string {
+	if 原键 != "" {
+		if _, 在 := 原始[原键]; 在 {
+			return 原键
+		}
+	}
+	if 号 != "" {
+		撞 := []string{}
+		for 盘键, 值 := range 原始 {
+			条, _ := 值.(map[string]any)
+			名, _ := 条["name"].(string)
+			if strings.TrimSuffix(盘键, 去空白(名)) == 号 {
+				撞 = append(撞, 盘键)
+			}
+		}
+		if len(撞) == 1 {
+			return 撞[0]
+		}
+	}
+	return 号
+}
+
+// 换默认提供商指向 提供商在盘上改了名（providers 的键变了），settings.json 里的 defaultProvider
+// 却还指着旧键，Pi 下次启动就会去找一个不存在的提供商。跟着换过去。
+// settings.json 摸不到／读不动都不该把「改名」这件事整体弄失败，所以只记日志不报错。
+func 换默认提供商指向(旧, 新 string) {
+	路, 错误 := pi配置文件闸(用户配置文件名)
+	if 错误 != nil {
+		日志f("  模型设置：默认模型指过去没改成（摸不到 settings.json）：%v", 错误)
+		return
+	}
+	设, 错误 := 读JSON文档(路)
+	if 错误 != nil {
+		日志f("  模型设置：默认模型指过去没改成（settings.json 读不动）：%v", 错误)
+		return
+	}
+	if 串, _ := 设["defaultProvider"].(string); 串 != 旧 {
+		return
+	}
+	设["defaultProvider"] = 新
+	if 错误 := 写JSON文档(路, 设); 错误 != nil {
+		日志f("  模型设置：默认模型指向 %s→%s 没写进去：%v", 旧, 新, 错误)
+		return
+	}
+	日志f("  模型设置：默认模型指向跟着改名：%s → %s", 旧, 新)
+}
+
+// 查模型重复 写盘前把整份 providers 扫一遍：**同一个 API 地址下同一个模型 ID 只能出现一次**。
+// 身份的划分是老板 2026-12-12 定的：API 地址＋模型 ID，不是提供商＋模型 ID——
+// 本地这台就摆着两个端口（两个 llama.cpp 服务）挂**同一个 GGUF 文件**，模型 ID 一模一样，
+// 但它们是两个模型（各自进进程、各自上下文），以不同端口并存是对的；
+// 反过来，同一个地址同一个 ID 就是同一个模型，哪怕在聊天室里给它归了两个分类，
+// 也不该在配置里出现两遍（Pi 按 提供商/模型ID 认，两份只会让人猜哪个在用）。
+func 查模型重复(原始 map[string]any) error {
+	见过 := map[string]string{} // 地址⊕模型ID → 先占住它的那一家
+	键们 := make([]string, 0, len(原始))
+	for 号 := range 原始 {
+		键们 = append(键们, 号)
+	}
+	sort.Strings(键们) // 固定顺序：同一家反复保存，报错文案不该每次换一个名字
+	for _, 号 := range 键们 {
+		条, _ := 原始[号].(map[string]any)
+		地址 := 去空白(取串(条["baseUrl"]))
+		if 地址 == "" {
+			continue // 内置提供商没写 baseUrl：地址由 pi 自己给，没得比
+		}
+		for _, 任 := range 模型列表(条) {
+			模 := 取串(任["id"])
+			if 模 == "" {
+				continue
+			}
+			身份 := 地址 + " ⫫ " + 模
+			if 先, 在 := 见过[身份]; 在 {
+				return fmt.Errorf("模型「%s」在「%s」和「%s」里重复了：同一个 API 地址（%s）下同一个模型 ID 只能写一次；"+
+					"想跑两份同一个模型文件，就让它多开一个端口（地址不同就是两个模型）", 模, 先, 号, 地址)
+			}
+			见过[身份] = 号
+		}
+	}
+	return nil
+}
+
+// 子组 「同一组」＝同一分类＋同一个 API 地址（老板 2026-12-12 定的分组法）。
+// 配置文件里的**一个提供商条目就是一组**：同一分类（Strata）下摆 8079／8080／8082 三个端口，
+// 就落成三条条目；改其中一组的地址只动那一组——这正是「11 项各自记录」要换来的效果。
+type 子组 struct {
+	键    string // providers 的键：id＋名称（名称留空就拿端口当区分量）
+	名称   string
+	地址   string
+	协议   string
+	密钥   string
+	模型列表 []模型条目
+	原键   string // 这一组在盘上原本叫什么（改了端口要靠它摘旧键）
+}
+
+// 分组 把一个 模型组（同一分类下的一批模型记录）按 API 地址切开。
+// 顺序按地址第一次出现的次序，稳定：同一份表反复保存，条目次序不该抖。
+func 分组(组 *模型组) []子组 {
+	序 := []string{}
+	堆 := map[string]*子组{}
+	for i := range 组.模型列表 {
+		条 := 组.模型列表[i]
+		子, 在 := 堆[条.地址]
+		if !在 {
+			子 = &子组{名称: 条.提供商名, 地址: 条.地址, 协议: 条.协议, 密钥: 条.密钥}
+			堆[条.地址] = 子
+			序 = append(序, 条.地址)
+		}
+		子.模型列表 = append(子.模型列表, 条)
+	}
+	if len(序) == 0 { // 没交模型列表（脚本只改地址、只改密钥走这条）：按组级那一份算一组
+		子 := &子组{名称: 组.名称, 地址: 组.地址, 协议: 组.协议, 密钥: 组.密钥}
+		堆[子.地址] = 子
+		序 = append(序, 子.地址)
+	}
+	出 := make([]子组, 0, len(序))
+	for _, 地 := range 序 {
+		子 := 堆[地]
+		// 提供商 id ＝分类名＋端口（端口从这一组的 URL 里解析，老板 2026-12-12）：
+		// 同一分类摆 8079／8080／8082 就自然是 Strata8079／Strata8080／Strata8082 三条条目，
+		// 界面上那格 ID 根本不用手填。地址里没写端口（api.deepseek.com 这类）就只留分类名。
+		// 人真在「名称」格里写了东西就听他的，不拿端口去顶。
+		if 去空白(子.名称) == "" {
+			// 名称留空默认＝分类名（老板 2026-12-12 截图：右边那格默认要跟分类名一样）；
+			// 它只是给 Pi 的 name 当显示名，不参与 id，端口不参与。
+			子.名称 = 组.分类
+			if 子.名称 == "" {
+				子.名称 = 组.ID
+			}
+		}
+		// id 的“号”取**分类名**（老板 2026-12-12：id 不由用户填，＝分类名＋端口，改分类或换端口就自动换 id）。
+		// 没交分类的老用法（脚本只改地址）才退回界面那个号，免得把已有条目的键抖了。
+		if 是内置提供商(组.ID) { // 内置提供商的键是 Pi 定的，动一下就等于换了另一家
+			子.键 = strings.TrimSpace(组.ID)
+			出 = append(出, *子)
+			continue
+		}
+		号 := 组.分类
+		if 号 == "" {
+			号 = 组.ID
+		}
+		// ★键里**不掺名称**（老板 2026-12-12：id 自动生成＝分类名＋端口，免得跟 Pi 内置提供商、
+		//   扩展定义的那些 ID／名称撞车）：名称只当显示名落进 name，人爱怎么写怎么写。
+		// 只有界面那条路（交了分类）才拼端口：脚本只改个地址、只换个密钥的老调用没分类，
+		// 拼端口会把它们的键抖一遍，等于替人改了提供商名。
+		端口 := ""
+		if 组.交了分类 {
+			端口 = 端口名(子.地址)
+		}
+		子.键 = 号
+		if 端口 != "" && !strings.HasSuffix(号, 端口) {
+			子.键 = 号 + 端口
+		}
+		// ★一律小写（老板 2026-12-12）：分类写成 Strata／strata／STRATA 都是同一个值，
+		//   省得大小写不同就在配置里堆出几条其实是同一家。
+		子.键 = strings.ToLower(子.键)
+		出 = append(出, *子)
+	}
+	return 出
+}
+
+// 端口名 从地址里解析端口，用作提供商 id 的尾巴（分类 Strata ＋ 8082 → Strata8082）。
+// 地址里没写端口就交空串——远程 API（api.deepseek.com 这种）一家一个地址，键就只留分类名。
+func 端口名(地址 string) string {
+	主 := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(地址), "https://"), "http://")
+	主 = strings.Split(strings.TrimRight(主, "/"), "/")[0]
+	if i := strings.LastIndex(主, ":"); i >= 0 && 主[i+1:] != "" {
+		return 主[i+1:]
+	}
+	return ""
+}
+
+// 盘上组键 这一组在盘上现在叫哪个键：地址对上、且是同一分类才算。
+// 认错了会把别家的条目当自己抄，比找不到更糟——找不到顶多多建一条，认错了是覆盖别人。
+func 盘上组键(原始 map[string]any, 组 *模型组, 子 子组) string {
+	地址 := 去空白(子.地址)
+	if 地址 == "" { // 连地址都没交（脚本只改密钥、只清分类那类）：按原键→按 id 反查，别当新建
+		猜 := 定位提供商(原始, 组.ID, 组.原键)
+		if _, 在 := 原始[猜]; 在 {
+			return 猜
+		}
+		if len(原始) == 1 { // 整份配置就这一条：不交地址的调用只可能冲着它来（换过分类后 id 已不是它）
+			for 盘键 := range 原始 {
+				return 盘键
+			}
+		}
+		return 子.键
+	}
+	撞 := []string{}
+	同址 := []string{}
+	for 盘键, 值 := range 原始 {
+		条, _ := 值.(map[string]any)
+		if 去空白(取串(条["baseUrl"])) != 地址 {
+			continue
+		}
+		if 组.分类 != "" && 归一(取串(条[分类字段名])) == 归一(组.分类) {
+			return 盘键 // 分类对上（大小写不算数）：最硬的一条证据
+		}
+		同址 = append(同址, 盘键)
+		名, _ := 条["name"].(string)
+		if strings.TrimSuffix(盘键, 去空白(名)) == 组.ID {
+			撞 = append(撞, 盘键) // 没写分类的老配置：靠「键 截掉名称 就是 id」认
+		}
+	}
+	if len(撞) == 1 {
+		return 撞[0]
+	}
+	// 没交分类的老调用（脚本只改地址）：这一地址在盘上只有一个条目就当是它，
+	// 否则会另起一条、把原来那条当新建去拦（或直接留两条同址的）。多于一个就宁可当新建，不猜。
+	if len(同址) == 1 && 组.分类 == "" {
+		// 只给「没交分类」的老调用兜底（脚本只改地址、只换密钥）。
+		// 交了分类就不兜：另一个分类下同地址是**另一家**，硬并过来会把别人的条目吃掉，
+		// 而「同地址同模型 ID」该由 查模型重复 明确拦下、说清是哪两家。
+		return 同址[0]
+	}
+	return 子.键
+}
+
+// 写Pi配置文件 把一个 模型组 落进 models.json。
+// ★分组写：按「分类＋地址」切组，一组一条提供商条目（见 子组）。界面一次保存同一分类的
+//
+//	八个模型（分属三个端口），这里就落成三条条目，各自带自己的 baseUrl／api／apiKey。
+//
+// 其余规矩不变：以磁盘那一条为底只覆盖界面上摆的格子（compat／cost／thinkingLevelMap 活得下来）、
+// models[] 按 id 对齐合并、备份失败就拒写（由 写JSON文档 兜）。
+// 有密钥值 apiKey 可以是字面值、$NAME 环境变量插值、!command 现取输出：只要不是空就算有
+// （判空口径与 密钥状态 一致，别两处各写一套）。
+func 有密钥值(值 any) bool {
+	串 := strings.TrimSpace(fmt.Sprint(值))
+	return 串 != "" && 串 != "<nil>"
+}
+
+// 缺密钥的 算出「这次落盘之后，哪几家会没有 apiKey」。**必须在落盘之前问一遍**：
+// 写完一家再报，拦下第三家时前两家已经改了，配置文件就只剩半套。
+//
+// 为什么这道闸值得拦（老板 2026-12-14 令：「这个 API key 在保存这一步时，重点把关」）：
+// 没写 apiKey 的提供商，Pi 是**整家不列**，不是「能用、只是没密码」。PI 源码两处钉着：
+// 可用表按 configuredProviders 过滤（core/model-runtime.ts:338-343
+// `available: all.filter((model) => this.snapshot.configuredProviders.has(model.provider))`），
+// hasConfiguredAuth 用的就是同一个集合（:556-557），setModel 碰到它直接 return false。
+// 2026-12-14 现场实测：配置里三个模型，Pi 只认两个，缺的就是 strata8080 那家——它连 apiKey 字段都没有。
+//
+// 最容易踩的是**新建一条而那一格没填**：留空＝「不动」，可新建的条目盘上根本没东西可不动，
+// 于是静默写出一条 Pi 不认的条目。（2026-12-14 核过一条常被误会的：只改端口**不会**丢密钥——
+// 写一组 拿 子.原键 那一条拷底、写到新键、再摘旧键，apiKey 跟着走；盘上那家真丢密钥是因为
+// 整条被摘掉之后重新添加时那一格没填。这里曾经照着「换端口会丢密钥」写文案，已按源码改掉。）
+func 缺密钥的(原始 map[string]any, 子们 []子组) []string {
+	缺 := []string{}
+	for 序 := range 子们 {
+		子 := &子们[序]
+		if 是内置提供商(子.键) {
+			continue // 内置提供商自带鉴权（写进 models.json 只是把它拄到代理后面），拦它就是添乱
+		}
+		盘上, 在 := 原始[子.原键].(map[string]any)
+		盘上有 := 在 && 有密钥值(盘上["apiKey"])
+		switch 子.密钥 {
+		case "-": // 这次明摆着要清掉：盘上原本有密钥才算丢了一家
+			if 盘上有 {
+				缺 = append(缺, fmt.Sprintf("　· %s（%s）：这次勾了「清掉已存的密钥」，清完 Pi 就不列这一家了", 子.键, 子.地址))
+			}
+		case "": // 留空＝不动：那就得看盘上这一条到底有没有
+			if 盘上有 {
+				continue // 沿用盘上那份，没事
+			}
+			话 := fmt.Sprintf("　· %s（%s）：这一格留空", 子.键, 子.地址)
+			if 在 {
+				话 += "，而盘上对应的那条（" + 子.原键 + "）也没存过密钥"
+			} else {
+				话 += "，而这是新建的一条，盘上没任何地方存着它的密钥"
+			}
+			缺 = append(缺, 话)
+		}
+		// 其余就是这次填了新值：不拦（ASCII 形状在 解析表单 那一步已经查过）
+	}
+	return 缺
+}
+
+func 写Pi配置文件(组 *模型组) (string, error) {
 	路, 错误 := pi配置文件闸(模型配置文件名)
 	if 错误 != nil {
 		return "", 错误
@@ -460,102 +928,183 @@ func 存提供商(号 string, 表 map[string]string) (string, error) {
 	if 已, 在 := 档["providers"].(map[string]any); 在 {
 		原始 = 已
 	}
-	旧, 新号 := 原始[号].(map[string]any)
-	if !新号 {
+	// 名称那一格没交（脚本只改地址时就这样）就沿用盘上那份：否则名称变空、自动补成端口名，
+	// 键跟着换，等于替人把提供商改了名。
+	if !组.交了名称 {
+		// 没交名称这一格＝名称不动：拿盘上那一份回填，否则名称变空、键跟着抖，等于替人改了名。
+		// 靠 定位提供商 找（按原键→按 id 反查），比拿分类猜稳：脚本只改地址时常常连分类也不交。
+		if 条, 在 := 原始[定位提供商(原始, 组.ID, 组.原键)].(map[string]any); 在 {
+			if 名, _ := 条["name"].(string); 名 != "" {
+				组.名称 = 名
+			}
+		}
+	}
+	组.模型列表 = 组.摊平()
+
+	子们 := 分组(组)
+	留下 := map[string]bool{} // 这一分类下这次还该存在的键，其余摘掉
+	for 序 := range 子们 {
+		子 := &子们[序]
+		子.原键 = 盘上组键(原始, 组, *子)
+		// 脚本只改地址／只换密钥（既没交分类也没交名称）：身份一个字都不动，键照盘上那个用。
+		// 不然它会拿 号＋端口 重算一个新键，把盘上那一条摘掉、另起一条——替人改了提供商名。
+		if 子.键 != 子.原键 && len(子们) == 1 && !组.交了分类 && !组.交了名称 {
+			if _, 在 := 原始[子.原键]; 在 {
+				子.键 = 子.原键
+			}
+		}
+		// 只有一组、而且界面交回了原键：就按原键走——它比「拿地址猜」准。
+		// 不顶这一下，把「乙」这行改名成「甲＋8081」时会被地址反猜成甲那一组，
+		// 该拒的撞车就不报了（Test提供商改名后旧键与默认模型都跟着走 钉着）。
+		if len(子们) == 1 && 组.原键 != "" {
+			if _, 在 := 原始[组.原键]; 在 {
+				子.原键 = 组.原键
+			}
+		}
+		留下[子.原键] = true
+		留下[子.键] = true
+	}
+	// ★三方计数的第一方（老板 2026-12-13 令）：把「本次交来几行 → 拆成几组 → 留下哪些键」全部打出来。
+	//   同分类多端点时，前端若一个端点发一次 HTTP，后一发就会拿「这次没交到的」把前一发刚写的摘掉——
+	//   日志里一眼可见：两次请求各自只交一组，第二次就把第一家摘了。
+	子串 := make([]string, 0, len(子们))
+	for 序 := range 子们 {
+		子串 = append(子串, fmt.Sprintf("%s[%s]", 子们[序].键, 子们[序].地址))
+	}
+	日志f("  模型设置：分类「%s」本次交来 %d 行 → 拆成 %d 组：%s", 组.分类, len(组.模型列表), len(子们), strings.Join(子串, "、"))
+	// ★密钥这一关（老板 2026-12-14 令）：要么这次交来的各家都有密钥，要么一家都不写。
+	// 拦在前面是因为「保存成功但 Pi 里没有」最难查：界面上全绿，只有 Pi 那边少一家。
+	// 【缺密钥】是留给界面的固定标记：前端认出它就弹一次二次确认，确认后才带 密钥放行=1 重来。
+	if !组.放行无密钥 {
+		if 缺 := 缺密钥的(原始, 子们); len(缺) > 0 {
+			日志f("  模型设置：拦下保存——落盘后有 %d 家没有 API 密钥（放行格没勾）", len(缺))
+			return "", fmt.Errorf("【缺密钥】先别保存：这次落盘后有 %d 家会没有 API 密钥，而 Pi 对这种提供商是整家不列（不进 /model，也不进「使用模型」清单）：\n%s\n本地 llama.cpp／Ollama 这类不收密钥的端点也得填个占位（比如 local）。填好再保存；确实要留空就点「没有密钥，照样保存」。",
+				len(缺), strings.Join(缺, "\n"))
+		}
+	} else if 缺 := 缺密钥的(原始, 子们); len(缺) > 0 {
+		日志f("  模型设置：界面带了「密钥放行」，这次允许 %d 家没密钥落盘（Pi 不会列这些家）", len(缺))
+	}
+	文案 := []string{}
+	for 序 := range 子们 {
+		动, 文, 错误 := 写一组(原始, 组, 子们[序], 序 == 0)
+		if 错误 != nil {
+			return "", 错误
+		}
+		文案 = append(文案, 文)
+		_ = 动
+	}
+	// 这一分类下这次没写到的条目（端口删了、地址改了、名称改了）摘掉：
+	// 留着就是 Pi 还在列、聊天室却再也管不着的僵尸条目。
+	for 盘键, 值 := range 原始 {
+		条, _ := 值.(map[string]any)
+		if 组.分类 != "" && 取串(条[分类字段名]) == 组.分类 && !留下[盘键] {
+			delete(原始, 盘键)
+			换默认提供商指向(盘键, 子们[0].键)
+			日志f("  模型设置：摘掉分类「%s」下这次没有的那组（%s）", 组.分类, 盘键)
+		}
+	}
+	// 模型的身份证是「API 地址＋模型 ID」：整份扫一遍，绕过界面直接调接口也拦得住。
+	if 错误 := 查模型重复(原始); 错误 != nil {
+		return "", 错误
+	}
+	档["providers"] = 原始
+	if 错误 := 写JSON文档(路, 档); 错误 != nil {
+		return "", 错误
+	}
+	return strings.Join(文案, "\n"), nil
+}
+
+// 写一组 落一条提供商条目（＝分类下的一个地址），改的是传进来的 原始（写完由主函数一次性落盘）。
+func 写一组(原始 map[string]any, 组 *模型组, 子 子组, 头一组 bool) (bool, string, error) {
+	键, 找 := 子.键, 子.原键
+	if !提供商号正则.MatchString(键) {
+		return false, "", fmt.Errorf("id＋名称 拼出来的提供商 ID「%s」不合规则：只能用字母（中文也行）、数字、. _ -（空格会自己剔掉）", 键)
+	}
+	if 找 != 键 {
+		if _, 撞 := 原始[键]; 撞 {
+			return false, "", fmt.Errorf("拼出来的提供商 ID「%s」已经被另一家占着（分类 %s ／地址 %s）：给这一家的 名称 换个写法", 键, 组.分类, 子.地址)
+		}
+	}
+	旧, 已存在 := 原始[找].(map[string]any)
+	if !已存在 {
 		旧 = nil
 	}
-	if len(原始) >= 模型最大提供商数 && 旧 == nil {
-		return "", fmt.Errorf("providers 已有 %d 条，够用了，先删掉不用的", len(原始))
+	新建 := 旧 == nil
+	组.新建 = 新建
+	if len(原始) >= 模型最大提供商数 && 新建 {
+		return false, "", fmt.Errorf("providers 已有 %d 条，够用了，先删掉不用的", len(原始))
+	}
+	if 新建 && 子.地址 == "" {
+		return false, "", fmt.Errorf("自定义模型 API 得填 API 地址，例如 http://127.0.0.1:8080/v1")
+	}
+	// 新建一条必须带分类（老板 2026-12-11：聊天室里一切「添加」都建立在已选定分类之上）。
+	// ★只卡新建：盘上已有的条目允许暂时没分类（只想改个密钥不该被卡住），
+	//   也不破「交空串＝清除」那条既有语义（Test分类名落盘与清除 钉着）。
+	if 新建 && 组.分类 == "" && !是内置提供商(组.ID) {
+		return false, "", fmt.Errorf("新建提供商得带上分类：在「提供商分类」里挑一个或手输一个（聊天室的添加都挂在分类下面）")
 	}
 	抄 := map[string]any{}
 	for k, v := range 旧 {
 		抄[k] = v
 	}
-
-	// API 地址：自定义提供商必须有；改内置提供商时留空＝保持原值（内置的 baseUrl 由 Pi 给）。
-	地址 := strings.TrimRight(strings.TrimSpace(表["API地址"]), "/")
-	if 地址 != "" {
-		if 错误 := 看URL像话(地址); 错误 != nil {
-			return "", 错误
-		}
-		抄["baseUrl"] = 地址
-	} else if 旧 == nil {
-		return "", fmt.Errorf("自定义模型 API 得填 API 地址，例如 http://127.0.0.1:8080/v1")
+	if 子.地址 != "" {
+		抄["baseUrl"] = 子.地址 // 自定义提供商必须有；改内置提供商时留空＝保持原值（内置的 baseUrl 由 Pi 给）
 	}
-	if 协议 := strings.TrimSpace(表["API协议"]); 协议 != "" {
-		if _, 在 := 协议白名单[协议]; !在 {
-			return "", fmt.Errorf("不认识 API 协议 %s（能选：%s）", 协议, 协议清单())
-		}
-		抄["api"] = 协议
+	if 子.协议 != "" {
+		抄["api"] = 子.协议
 	}
-	if 名 := strings.TrimSpace(表["名称"]); 名 != "" {
-		抄["name"] = 名
-	} else {
-		delete(抄, "name")
-	}
-	// 分类名（老板 2026-12-04 令：表单里加一格，填 Strata／Agnes／DeepSeek 这类，界面上按它分组）。
-	// 跟「名称」不同：**没交这一格＝原值不动**，交空串才清除——以后别的调用方（其它程序的适配器）
-	// 不关心分组，不该连带把人的分类抹掉。
-	if 交了, 在 := 表["分类名"]; 在 {
-		类 := strings.TrimSpace(交了)
-		if len([]rune(类)) > 分类最长 {
-			return "", fmt.Errorf("分类名 太长了（%d 字，最多 %d 字）：它是分组标题，不是模型名", len([]rune(类)), 分类最长)
+	if 组.交了名称 || 子.名称 != "" {
+		if 子.名称 != "" {
+			抄["name"] = 子.名称
+		} else {
+			delete(抄, "name")
 		}
-		if 类 == "" {
+	}
+	if 组.交了分类 {
+		if 组.分类 == "" {
 			delete(抄, 分类字段名)
 		} else {
-			抄[分类字段名] = 类
+			抄[分类字段名] = 组.分类
 		}
 	}
-	switch strings.TrimSpace(表["API密钥"]) {
-	case "": // 留空＝不动它：编辑已存在的提供商时界面上不回显旧密钥，这是唯一合理的解释
+	switch 子.密钥 {
+	case "": // 留空＝不动它：编辑时界面上不回显旧密钥，这是唯一合理的解释
 	case "-": // 哨兵：界面上那颗「清掉密钥」
 		delete(抄, "apiKey")
 	default:
-		密 := strings.TrimSpace(表["API密钥"])
-		// 密钥最终要进 HTTP 头（Authorization: Bearer …），Node 的头只认 Latin1。
-		// 填了中文密钥：保存能成、界面看不出问题，Pi 要到发请求那一刻才炸（实测报
-		// Cannot convert argument to a ByteString）。所以在写盘前就拒掉，别让人把雷埋进配置。
-		if 位, 字, 有 := 首个非ASCII(密); 有 {
-			return "", fmt.Errorf("API密钥 第 %d 个字符是 %q，不是可见 ASCII：Pi 会把它塞进 Authorization 头，"+
-				"Node 只接受 Latin1，要到发请求时才报错。本地端点随手填个 ASCII 占位值就行（比如 placeholder）", 位, 字)
-		}
-		抄["apiKey"] = 密
+		抄["apiKey"] = 子.密钥
 	}
-	// 内置提供商（Pi 自带的 anthropic/openai…）没填地址也没填协议时不写 api——写了等于
-	// 强行改它的线格式；自定义的上面已经拦掉了，走到这里 抄 里必然已有 api 或旧值。
-
-	模型s, 错误 := 合并模型(抄["models"], 表["模型JSON"])
+	模型s, 错误 := 合并Pi模型(抄["models"], 子.模型列表)
 	if 错误 != nil {
-		return "", 错误
+		return false, "", 错误
 	}
 	// 交了模型列表就照它写（空数组也算：人在界面上把模型全删了，就该真没）；没交就不动那一份。
-	// ★不强制“新建必须带模型”：pi 文档推荐「把内置提供商拄到代理后面」就是只写一个 baseUrl，
-	//   硬拦一条只会迫使用户去手写文件；下面的 api 检查会把真正不能用的形状（挂模型却没协议）拦下。
-	if strings.TrimSpace(表["模型JSON"]) != "" {
+	if 组.交了模型 {
 		抄["models"] = 模型s
+	} else {
+		模型s = 盘上模型(抄["models"])
 	}
-	// api 的三条来路：表单选了、磁盘上原本就有、或者这一条根本不挂模型 ——
+	// api 的三条来路：表单选了、磁盘上原本就有、或者这一条根本不挂模型——
 	// 最后那条就是 pi 文档推荐的「把内置提供商拄到代理后面」（只写一个 baseUrl）：
 	// 协议与模型目录都是 pi 自带的，这里硬写一个 api 反而会把它的线格式改坏。
 	if _, 在 := 抄["api"]; !在 {
 		for _, 任 := range 模型s {
 			if 条, _ := 任.(map[string]any); 条["api"] == nil {
-				return "", fmt.Errorf("得选一个 API 协议（本地 llama.cpp／vLLM／Ollama 这类选 OpenAI Chat Completions）")
+				return false, "", fmt.Errorf("得选一个 API 协议（本地 llama.cpp／vLLM／Ollama 这类选 OpenAI Chat Completions）")
 			}
 		}
 	}
-	原始[号] = 抄
-	档["providers"] = 原始
-	if 错误 := 写JSON文档(路, 档); 错误 != nil {
-		return "", 错误
+	原始[键] = 抄
+	if 找 != 键 {
+		delete(原始, 找) // 改了名或换了端口就把旧键摘掉：留着等于同一家在配置里出现两遍
+		换默认提供商指向(找, 键)
 	}
 	动 := "已新增"
-	if 新号 {
+	if 已存在 {
 		动 = "已保存"
 	}
-	日志f("  模型设置：%s 提供商 %s（%s，%d 个模型）→ %s", 动, 号, 地址, len(模型s), 路)
-	return 保存文案(动, 号, len(模型s), 抄), nil
+	日志f("  模型设置：%s 提供商 %s（%s，%d 个模型）", 动, 键, 子.地址, len(模型s))
+	return 已存在, 保存文案(动, 键, len(模型s), 抄), nil
 }
 
 // 保存文案 拼保存成功的提示。没设密钥时多嗂一句：同一家只差没写 apiKey，
@@ -578,25 +1127,39 @@ func 保存文案(动, 号 string, 数 int, 提 map[string]any) string {
 //
 // 界面上没摆的字段不参与合并的只有 inputLimits / compat / cost / thinkingLevelMap 等：
 // 它们既不在表单里，也就不在交回来的 JSON 里，靠「以磁盘为底」活下来。
+// 合并模型 Pi 那条路的老入口（测试与脚本都直接拿 磁盘＋表单JSON 调它）：
+// 解析表单 → 合并Pi模型。新代码请用 组自表单 ＋ 写Pi配置文件。
 func 合并模型(磁盘 any, 表单JSON string) ([]any, error) {
-	旧 := map[string]map[string]any{}
-	顺 := []string{}
-	if 列, 在 := 磁盘.([]any); 在 {
-		for _, 条 := range 列 {
-			if 项, 在 := 条.(map[string]any); 在 {
-				if 号, _ := 项["id"].(string); 号 != "" {
-					旧[号] = 项
-					顺 = append(顺, 号)
-				}
+	if strings.TrimSpace(表单JSON) == "" {
+		return 盘上模型(磁盘), nil // 没交列表＝保持磁盘那一份不动（脚本只改地址时走这条）
+	}
+	列, 错误 := 解析表单模型(表单JSON)
+	if 错误 != nil {
+		return nil, 错误
+	}
+	return 合并Pi模型(磁盘, 列)
+}
+
+// 盘上模型 把磁盘那份 models[] 原样端出来（只认带 id 的 map 条目，顺序不变）。
+func 盘上模型(磁盘 any) []any {
+	列, _ := 磁盘.([]any)
+	出 := make([]any, 0, len(列))
+	for _, 条 := range 列 {
+		if 项, 在 := 条.(map[string]any); 在 {
+			if 号, _ := 项["id"].(string); 号 != "" {
+				出 = append(出, 项)
 			}
 		}
 	}
+	return 出
+}
+
+// 解析表单模型 把界面交回来的模型列表 JSON 收成 []模型条目，顺手做掉与格式有关的拒绝：
+// 条数上限、空 ID、同一家内重名、容量写法不像话。报错都点名第几行——一次交十几个模型，
+// 不说哪一行人就只能一行一行猜。
+func 解析表单模型(表单JSON string) ([]模型条目, error) {
 	if strings.TrimSpace(表单JSON) == "" {
-		出 := make([]any, 0, len(顺))
-		for _, 号 := range 顺 {
-			出 = append(出, 旧[号])
-		}
-		return 出, nil
+		return nil, nil
 	}
 	交 := []map[string]any{}
 	if 错误 := json.Unmarshal([]byte(表单JSON), &交); 错误 != nil {
@@ -605,32 +1168,78 @@ func 合并模型(磁盘 any, 表单JSON string) ([]any, error) {
 	if len(交) > 模型最大条目数 {
 		return nil, fmt.Errorf("一个提供商挂 %d 个模型，太多了（上限 %d）", len(交), 模型最大条目数)
 	}
-	出 := make([]any, 0, len(交))
+	出 := make([]模型条目, 0, len(交))
 	见过 := map[string]bool{}
 	for i, 条 := range 交 {
 		号 := strings.TrimSpace(表单字(条, "id"))
 		if 号 == "" {
 			return nil, fmt.Errorf("第 %d 行模型没填模型 ID", i+1)
 		}
-		if 见过[号] {
-			return nil, fmt.Errorf("模型 ID「%s」重复了，每个只能出现一次", 号)
+		// ★查重的键＝这一行自己的 API 地址＋模型 ID（老板 2026-12-13 定）：他本地新旧两版推理
+		//   框架跑同一个 GGUF，开 8079／8080／8082 几个端口——那就是几个模型，一次保存里必须
+		//   允许它们同时交回来（模型 ID 相同、地址不同）。
+		//   这里以前只按 模型 ID 判重，正好把这一枪挡了：与本文件全盘查重那处（键就是
+		//   「地址 ⫫ 模型」，报错文案还写着「地址不同就是两个模型」）、与前端 modelset.js 的
+		//   行键（端点键＋模型ID）、与 Test模型ID同地址唯一不同地址可重复 全相悳。
+		//   行上没交 address 时键退化成「空地址 ⫫ ID」，同一次保存里仍算同一个端点，
+		//   所以「同地址同 ID 要拒」（m1,m1 那条）照旧成立，不用改测试。
+		键 := strings.TrimSpace(表单字(条, "address")) + " ⫫ " + 号
+		if 见过[键] {
+			return nil, fmt.Errorf("模型 ID「%s」在同一个 API 地址下重复了：同一个端口只能出现一次。"+
+				"要跑两份同一个模型文件，就让它多开一个端口（地址不同就是两个模型，同一分类下可以并存）", 号)
 		}
-		见过[号] = true
+		见过[键] = true
+		上 := strings.TrimSpace(表单字(条, "contextWindow"))
+		出量 := strings.TrimSpace(表单字(条, "maxTokens"))
+		if _, 错误 := 容量数字(上); 错误 != nil {
+			return nil, fmt.Errorf("第 %d 行「上下文窗口」：%w", i+1, 错误)
+		}
+		if _, 错误 := 容量数字(出量); 错误 != nil {
+			return nil, fmt.Errorf("第 %d 行「最大输出」：%w", i+1, 错误)
+		}
+		出 = append(出, 模型条目{ID: 号, 显示名: strings.TrimSpace(表单字(条, "name")),
+			上下文: 上, 最大输出: 出量,
+			推理: 表单字(条, "reasoning") == "1", 图片: strings.Contains(表单字(条, "input"), "image"),
+			// 每条模型自己那三格：同一分类下 8079／8080／8082 各挂各的，不能共一份地址
+			地址: strings.TrimSpace(表单字(条, "address")),
+			协议: strings.TrimSpace(表单字(条, "api")), 密钥: strings.TrimSpace(表单字(条, "key")),
+			提供商名: strings.TrimSpace(表单字(条, "providerName"))})
+	}
+	return 出, nil
+}
+
+// 合并Pi模型 磁盘上那一份 与 模型条目 对齐成一份 Pi 的 models[]：
+// 同 id → 以磁盘条目为底，只覆盖界面上摆的这几个字段（compat/cost/samplingParams… 留住）
+// 新 id → 照条目新建一条；盘上有、列表里没了 → 那条删掉。
+// ★界面上没摆的字段不参与合并：它们既不在表单里，也就不在交回来的 JSON 里，靠「以磁盘为底」活下来。
+func 合并Pi模型(磁盘 any, 条目 []模型条目) ([]any, error) {
+	旧 := map[string]map[string]any{}
+	if 列, _ := 磁盘.([]any); len(列) > 0 {
+		for _, 条 := range 列 {
+			if 项, 在 := 条.(map[string]any); 在 {
+				if 号, _ := 项["id"].(string); 号 != "" {
+					旧[号] = 项
+				}
+			}
+		}
+	}
+	出 := make([]any, 0, len(条目))
+	for i, 条 := range 条目 {
 		底 := map[string]any{}
-		for k, v := range 旧[号] {
+		for k, v := range 旧[条.ID] {
 			底[k] = v
 		}
-		底["id"] = 号
-		if 名 := strings.TrimSpace(表单字(条, "name")); 名 != "" {
-			底["name"] = 名
+		底["id"] = 条.ID
+		if 条.显示名 != "" {
+			底["name"] = 条.显示名
 		} else {
 			delete(底, "name")
 		}
-		上下, 错误 := 容量数字(表单字(条, "contextWindow"))
+		上下, 错误 := 容量数字(条.上下文)
 		if 错误 != nil {
 			return nil, fmt.Errorf("第 %d 行「上下文窗口」：%w", i+1, 错误)
 		}
-		输出, 错误 := 容量数字(表单字(条, "maxTokens"))
+		输出, 错误 := 容量数字(条.最大输出)
 		if 错误 != nil {
 			return nil, fmt.Errorf("第 %d 行「最大输出」：%w", i+1, 错误)
 		}
@@ -643,13 +1252,15 @@ func 合并模型(磁盘 any, 表单JSON string) ([]any, error) {
 		}
 		落整("contextWindow", 上下)
 		落整("maxTokens", 输出)
-		if 表单字(条, "reasoning") == "1" {
+		// 地址／协议／密钥 不往模型级写：写配置文件前已按「分类＋地址」分过组，
+		// 同一组里的模型地址本来就同一个，都归提供商条目那一份（见 子组）。
+		if 条.推理 {
 			底["reasoning"] = true
 		} else if _, 在 := 底["reasoning"]; 在 {
 			底["reasoning"] = false
 		}
 		// input 只在界面上真勾了图片时才写：只支持文本是 Pi 的缺省，不必占一行配置。
-		if strings.Contains(表单字(条, "input"), "image") {
+		if 条.图片 {
 			底["input"] = []any{"text", "image"}
 		} else if 现有, 在 := 底["input"].([]any); 在 && !含图片(现有) {
 			delete(底, "input")
@@ -735,6 +1346,60 @@ func 删提供商(号 string) (string, error) {
 	return 文案, nil
 }
 
+// 清空模型 把 models.json 的 providers 整个清空——老板 2026-12-11 要的一键：想推倒重来时
+// 不用一家一家删，也不会被「一家至少留一个模型」卡住（那条规则本身没错，它防的是把一家写空，
+// 只是不适合「整体清空」这个用法）。$schema 等其余键原样留着；
+// settings.json 里的 defaultProvider/defaultModel 一并清掉——留着指向不存在的提供商，Pi 下次启动会愧住。
+// ★写盘走 写JSON文档，它对所有写盘动作统一先备份、备份失败就不写（:275，测试④钉着）——
+//
+//	这里不另做备份，也不给它开特例；在唯一的兑底安全网上为单个动作开洞不值。
+func 清空模型() (string, error) {
+	路, 错误 := pi配置文件闸(模型配置文件名)
+	if 错误 != nil {
+		return "", 错误
+	}
+	档, 错误 := 读JSON文档(路)
+	if 错误 != nil {
+		return "", 错误
+	}
+	原始, _ := 档["providers"].(map[string]any)
+	家数, 模型数 := 0, 0
+	for _, 条 := range 原始 {
+		家数++
+		if 列, _ := 条.(map[string]any)["models"].([]any); 列 != nil {
+			模型数 += len(列)
+		}
+	}
+	if 家数 == 0 {
+		return "配置文件里本来就没有提供商，没动", nil
+	}
+	档["providers"] = map[string]any{}
+	if 错误 := 写JSON文档(路, 档); 错误 != nil {
+		return "", 错误
+	}
+	默认话 := ""
+	设路, _ := pi配置文件闸(用户配置文件名)
+	if 设, 错误 := 读JSON文档(设路); 错误 == nil {
+		删了 := 0
+		for _, 键 := range []string{"defaultProvider", "defaultModel"} {
+			if _, 在 := 设[键]; 在 {
+				delete(设, 键)
+				删了++
+			}
+		}
+		if 删了 > 0 {
+			if 错误 := 写JSON文档(设路, 设); 错误 == nil {
+				默认话 = "；默认模型原本指着它们，已一并清空，下次进 Pi 由它自己挑"
+			} else {
+				// 提供商已经清掉了，这里失败不能只当没事：默认模型正指向不存在的家，Pi 会愧住。
+				默认话 = "；★但默认模型没能清掉（" + 错误.Error() + "），它现在指向已经不存在的提供商，去 settings.json 手动删掉 defaultProvider/defaultModel"
+			}
+		}
+	}
+	日志f("  模型设置：清空 providers（原有 %d 家 %d 个模型）", 家数, 模型数)
+	return fmt.Sprintf("已清空 %d 家提供商、%d 个模型%s，重新添加一遍就是干净的配置", 家数, 模型数, 默认话), nil
+}
+
 // 设默认 写 settings.json 的 defaultProvider/defaultModel —— 管的是「新会话起手用哪个模型」。
 // 已在跑的会话不受影响：Pi 在会话里换过模型，那份会话记录着自己的选择（pi 文档 models.md）。
 func 设默认(号, 模型 string) (string, error) {
@@ -748,6 +1413,14 @@ func 设默认(号, 模型 string) (string, error) {
 	}
 	模 := 读模型配置容错()
 	名 := 号
+	找到 := false
+	for range 模 {
+		找到 = true
+		break
+	}
+	if !找到 {
+		return "", fmt.Errorf("配置文件里还没有这家提供商（%s）：先在界面上点「保存」把它写进去，再设默认", 号)
+	}
 	for _, 提 := range 模 {
 		if 串, _ := 提["id"].(string); 串 != 号 {
 			continue
@@ -980,6 +1653,14 @@ func 解析模型列表(体 []byte) ([]端点模型, error) {
 			数, _ := 限["output"].(float64)
 			条2.MaxTokens = int64(数)
 		}
+		if 条2.ContextWindow == 0 {
+			// llama.cpp 那一类（本机 8079）只把窗口写在 meta.n_ctx 里，顶层 context_length／max_model_len／limit 全没有；
+			// 那也是端点自己报的，照用它报的，别让人回去手填（老板 2026-12-11：它自己报的就用它报的）。
+			if 壳, 在 := 项["meta"].(map[string]any); 在 {
+				数, _ := 壳["n_ctx"].(float64)
+				条2.ContextWindow = int64(数)
+			}
+		}
 		if 架, 在 := 项["architecture"].(map[string]any); 在 {
 			if 模s, 在 := 架["input_modalities"].([]any); 在 {
 				条2.Image = 含图片(模s)
@@ -994,12 +1675,12 @@ func 解析模型列表(体 []byte) ([]端点模型, error) {
 }
 
 // 测试端点 真发一条最短对话。这是「能不能用」的唯一硬证据——列模型能通不代表能聊。
-func 测试端点(baseUrl, 协议, 密钥, 模型 string) (string, error) {
+func 测试端点(baseUrl, 协议, 密钥, 模型, effort string) (string, []string, error) {
 	if 错误 := 看URL像话(baseUrl); 错误 != nil {
-		return "", 错误
+		return "", nil, 错误
 	}
 	if strings.TrimSpace(模型) == "" {
-		return "", fmt.Errorf("没给模型 ID，测哪个？")
+		return "", nil, fmt.Errorf("没给模型 ID，测哪个？")
 	}
 	路s := map[string]string{
 		"openai-responses":   "/responses",
@@ -1018,6 +1699,9 @@ func 测试端点(baseUrl, 协议, 密钥, 模型 string) (string, error) {
 	default:
 		体 = map[string]any{"model": 模型, "max_tokens": 64, "stream": false,
 			"messages": []any{map[string]any{"role": "user", "content": "只回一个字：好"}}}
+		if effort != "" {
+			体["reasoning_effort"] = effort // 跟真会话同参数去测：对方不认就会像真会话一样当场拒，正好捡它报的档位
+		}
 	}
 	文, _ := 序列化JSON(体)
 	客 := &http.Client{Timeout: 模型测试超时}
@@ -1026,7 +1710,7 @@ func 测试端点(baseUrl, 协议, 密钥, 模型 string) (string, error) {
 	for _, 地 := range 端点候选(baseUrl, 路s) {
 		求, 错误 := http.NewRequest("POST", 地, bytes.NewReader(文))
 		if 错误 != nil {
-			return "", 错误
+			return "", nil, 错误
 		}
 		求.Header.Set("Content-Type", "application/json")
 		加认证(求, 协议, 密钥)
@@ -1040,6 +1724,10 @@ func 测试端点(baseUrl, 协议, 密钥, 模型 string) (string, error) {
 		耗时 := time.Since(起).Round(100 * time.Microsecond)
 		if 响.StatusCode < 200 || 响.StatusCode >= 300 {
 			最后错 = fmt.Sprintf("%s → HTTP %d：%s", 地, 响.StatusCode, 截(string(回), 模型回包截取))
+			if 列 := 捡支持档位(string(回)); len(列) > 0 {
+				// 对方当场报了支持档位：交回调用方，顺手写进配置，别让人回去手抄。
+				return "", 列, fmt.Errorf("没跑通：%s", 最后错)
+			}
 			continue
 		}
 		正文 := 摘正文(回)
@@ -1048,9 +1736,9 @@ func 测试端点(baseUrl, 协议, 密钥, 模型 string) (string, error) {
 			// 把原始 JSON 贴上来只会让人以为测挂了，不如实话告诉他通路是通的。
 			正文 = "端点答了，但回包里没正文（推理模型常把这点 token 先花在思考上）——通路是通的"
 		}
-		return fmt.Sprintf("通了（%s，用时 %s）：%s", 地, 耗时, 截(正文, 模型回包截取)), nil
+		return fmt.Sprintf("通了（%s，用时 %s）：%s", 地, 耗时, 截(正文, 模型回包截取)), nil, nil
 	}
-	return "", fmt.Errorf("没跑通：%s", 最后错)
+	return "", nil, fmt.Errorf("没跑通：%s", 最后错)
 }
 
 // 摘正文 从三种回包里把模型说的话抠出来。摸不出正文（结构认识但内容为空）就回空串，
@@ -1146,6 +1834,167 @@ func 动作探测(表 map[string]string) (string, string, []端点模型, error)
 	return fmt.Sprintf("%s 报了 %d 个模型", 中, len(模s)), 中, 模s, nil
 }
 
+// ── 推理档位：测试请求带真会话同款参数，对方当场报档位就照它写进配置 ────────────
+//
+// 背景（2026-12-11 老板撞的）：pi 的会话缺省思考级别是 medium，自定义模型勾了「推理」
+// 就把 medium 原样发出去；llama.cpp 的聊天模板不都认 medium（Qwen4 那台只认
+// low/high/xhigh），第一条消息就 400。pi 源码里治它的官方字段是模型级 thinkingLevelMap：
+// null＝这档不可用（models.ts：mapped===null 不摆也不发）；不写＝pi 当可用、照发。
+// 这组函数就是让「测试连通」替人把这套对齐：带参数去问 → 对方报档位 → 照报的写表 → 复测。
+
+// 已知档 pi 思考级别全量，顺序同源码 EXTENDED_THINKING_LEVELS。
+var 已知档 = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// 捡支持档位 从回包里捡对方当场报的档位清单。llama.cpp 的 400 原话写着
+// "supported levels: low, high, xhigh"——那是端点自己的回答，比任何猜测都权威。
+// 没报就回 nil，别瞎猜。
+func 捡支持档位(体 string) []string {
+	const 标记 = "supported levels:"
+	位 := strings.Index(体, 标记)
+	if 位 < 0 {
+		return nil
+	}
+	余 := 体[位+len(标记):]
+	if i := strings.IndexAny(余, "\"\\"); i >= 0 { // 到 JSON 字符串收尾为止
+		余 = 余[:i]
+	}
+	认 := map[string]bool{}
+	for _, 档 := range 已知档 {
+		认[档] = true
+	}
+	var 出 []string
+	for _, 段 := range strings.Split(余, ",") {
+		段 = strings.TrimSpace(段)
+		if 认[段] {
+			出 = append(出, 段)
+		}
+	}
+	return 出
+}
+
+// 拼档表 按对方报的档位清单生成 thinkingLevelMap：报了的留本名，没报的写 null。
+// ★null 是 pi 的官方「不可用」记法；不写那一档 pi 会当可用照发，等于没治。
+func 拼档表(支持 []string) map[string]any {
+	在 := map[string]bool{}
+	for _, s := range 支持 {
+		在[s] = true
+	}
+	出 := map[string]any{}
+	for _, 档 := range 已知档 {
+		if 在[档] {
+			出[档] = 档
+		} else {
+			出[档] = nil
+		}
+	}
+	return 出
+}
+
+// 可用档 按 pi 口径（models.ts getSupportedThinkingLevels）算这模型支持哪几档：
+// null 不可用；xhigh/max 只有显式映射了才算。非推理模型回 nil。
+func 可用档(条 map[string]any) []string {
+	if 条 == nil {
+		return nil
+	}
+	if 推, _ := 条["reasoning"].(bool); !推 {
+		return nil
+	}
+	表, _ := 条["thinkingLevelMap"].(map[string]any)
+	var 出 []string
+	for _, 档 := range 已知档 {
+		值, 在 := 表[档]
+		if 在 && 值 == nil {
+			continue
+		}
+		if (档 == "xhigh" || 档 == "max") && !在 {
+			continue
+		}
+		出 = append(出, 档)
+	}
+	return 出
+}
+
+// 算测试档 算测试请求该带的 reasoning_effort：有表照表（medium 按 pi 的夹规
+// clampThinkingLevel 抬到可用档）；没表就照发 medium——pi 会话缺省就是 medium，
+// 对方不认就会像真会话一样当场拒，正好捡它报的档位。非推理模型回空（pi 本就不发）。
+func 算测试档(条 map[string]any) string {
+	可用 := 可用档(条)
+	if len(可用) == 0 {
+		return ""
+	}
+	有 := func(档 string) bool {
+		for _, a := range 可用 {
+			if a == 档 {
+				return true
+			}
+		}
+		return false
+	}
+	要 := "medium"
+	if !有(要) { // 夹：先往高找，没有再往低找
+		找到的 := ""
+		for i, 档 := range 已知档 {
+			if 档 != 要 {
+				continue
+			}
+			for j := i + 1; j < len(已知档); j++ {
+				if 有(已知档[j]) {
+					找到的 = 已知档[j]
+					break
+				}
+			}
+			if 找到的 == "" {
+				for j := i - 1; j >= 0; j-- {
+					if 有(已知档[j]) {
+						找到的 = 已知档[j]
+						break
+					}
+				}
+			}
+			break
+		}
+		要 = 找到的
+	}
+	if 要 == "" {
+		return 可用[0]
+	}
+	表, _ := 条["thinkingLevelMap"].(map[string]any)
+	if 值, 在 := 表[要]; 在 && 值 != nil {
+		if s, _ := 值.(string); s != "" {
+			return s
+		}
+	}
+	return 要
+}
+
+// 写档表 把端点报的档位清单写进某提供商某模型的 thinkingLevelMap。
+// 写盘走 写JSON文档：统一先备份、备份失败就拒写，跟存提供商同一道安全网。
+func 写档表(号, 模 string, 支持 []string) error {
+	路, 错误 := pi配置文件闸(模型配置文件名)
+	if 错误 != nil {
+		return 错误
+	}
+	档, 错误 := 读JSON文档(路)
+	if 错误 != nil {
+		return 错误
+	}
+	家s, _ := 档["providers"].(map[string]any)
+	提, _ := 家s[号].(map[string]any)
+	列s, _ := 提["models"].([]any)
+	动过 := false
+	for _, 条 := range 列s {
+		任, _ := 条.(map[string]any)
+		if 串, _ := 任["id"].(string); 串 == 模 {
+			任["thinkingLevelMap"] = 拼档表(支持)
+			动过 = true
+		}
+	}
+	if !动过 {
+		return fmt.Errorf("models.json 里没找到提供商 %s 的模型 %s", 号, 模)
+	}
+	return 写JSON文档(路, 档)
+}
+
 // 动作测试 界面上那颗「测试连通」。表单只给 提供商ID 时，地址/协议/测哪个模型都回
 // models.json 里取；编辑器里现填的地址则照它测 —— 否则人刚改完地址点一下，
 // 测的却是盘上旧那一份，那是骗人。
@@ -1155,8 +2004,10 @@ func 动作测试(表 map[string]string) (string, error) {
 	协 := strings.TrimSpace(表["API协议"])
 	号 := strings.TrimSpace(表["提供商ID"])
 	模 := strings.TrimSpace(表["模型ID"])
+	var 单 *模型清单
 	if 号 != "" && (地 == "" || 协 == "" || 模 == "") {
-		单, 错 := 读模型配置()
+		var 错 error
+		单, 错 = 读模型配置()
 		if 错 != nil {
 			return "", 错
 		}
@@ -1190,7 +2041,39 @@ func 动作测试(表 map[string]string) (string, error) {
 	if 模 == "" {
 		模 = strings.TrimSpace(表["兜底模型ID"])
 	}
-	return 测试端点(地, 协, 密, 模)
+	// 盘上找这条模型行：测试要带真会话同款参数（有档表照表夹，没表照发 medium）。
+	var 条 map[string]any
+	if 单 != nil {
+		for _, 提 := range 单.提供商 {
+			if 串, _ := 提["id"].(string); 串 != 号 {
+				continue
+			}
+			for _, 任 := range 模型列表(提) {
+				if 串, _ := 任["id"].(string); 串 == 模 {
+					条 = 任
+				}
+			}
+		}
+	}
+	文, 列, 错 := 测试端点(地, 协, 密, 模, 算测试档(条))
+	if 错 == nil {
+		return 文, nil
+	}
+	if len(列) == 0 || 条 == nil {
+		return "", 错
+	}
+	// 对方当场报了支持档位：照它写进这条模型的 thinkingLevelMap，再拿新档复测一次。
+	if 错2 := 写档表(号, 模, 列); 错2 != nil {
+		return "", fmt.Errorf("%s；端点报了档位 %s，想顺手写进配置也没写进：%v", 错, strings.Join(列, "/"), 错2)
+	}
+	条["thinkingLevelMap"] = 拼档表(列)
+	文2, _, 错2 := 测试端点(地, 协, 密, 模, 算测试档(条))
+	if 错2 != nil {
+		return "", fmt.Errorf("thinkingLevelMap 已按端点报的档位 %s 写进配置（原文件已备份），但复测还没通：%v",
+			strings.Join(列, "/"), 错2)
+	}
+	return fmt.Sprintf("%s\n端点不认原档位、当场报了支持档位 %s → 已把 thinkingLevelMap 写进 models.json（原文件已备份），新档复测通过。",
+		文2, strings.Join(列, "/")), nil
 }
 
 // 挑测试模型 「测试连通」没点名模型时测哪一个：
@@ -1248,7 +2131,7 @@ func 挑测试模型(单 *模型清单, 提 map[string]any, 号 string) string {
 // 不用互相猜谁的浏览器有缓存、谁连错了实例、谁的构建没生效。
 var (
 	指纹一次  sync.Once
-	界面哈希   = "算不出"
+	界面哈希  = "算不出"
 	服务端改于 = "算不出"
 )
 
@@ -1328,6 +2211,11 @@ func 处理模型设置(响应 http.ResponseWriter, 请求 *http.Request) {
 			文案, 错误 = 存提供商(表["提供商ID"], 表)
 		}
 		回清单()
+	case "清空模型":
+		if 错误 = 写闸(工具); 错误 == nil {
+			文案, 错误 = 清空模型()
+		}
+		回清单()
 	case "删提供商":
 		if 错误 = 写闸(工具); 错误 == nil {
 			文案, 错误 = 删提供商(表["提供商ID"])
@@ -1338,6 +2226,79 @@ func 处理模型设置(响应 http.ResponseWriter, 请求 *http.Request) {
 			文案, 错误 = 设默认(表["提供商ID"], strings.TrimSpace(表["模型ID"]))
 		}
 		回清单()
+	case "设现用":
+		// 「设为当前使用」（老板 2026-12-13 定）：把界面上这一格设成**某一条会话的 Pi 此刻在用**的模型。
+		// ★走 控制令 那条现成的路（跟 令查模型 同一个口子），只改那一行 Pi 的当前会话；
+		//   配置文件一个字都不动——那是上面「设默认」管的另一本账。
+		会话号, 换错 := strconv.Atoi(strings.TrimSpace(表["会话ID"]))
+		if 换错 != nil || 会话号 <= 0 {
+			文案 = "没带会话号：先挑一个在线智能体再定。"
+		} else if 错误 = 写闸(工具); 错误 != nil {
+			// ★这道闸不是多余：OpenCode／DeepSeek 那两头没装这套插件，令挂下去没人取，
+			//   界面要干等满一个超时才算失败。前端也挡，但服务端不能只靠前端。
+			文案 = ""
+		} else {
+			得, 错 := 设当前模型(会话号, int(用户ID), strings.TrimSpace(表["提供商ID"])+"/"+strings.TrimSpace(表["模型ID"]))
+			// ★错 必须落进 错误，不能只写进 文案：响应里的「状态」只看 错误（见下方回包那段），
+			//   只填 文案 就会让「那一行根本没换、或插件根本不认这条令」在界面上被说成成功
+			//   （2026-12-14 日志实测：动作=设现用 错=<nil>，而同一刻那条令正被喂给模型）。
+			错误 = 错
+			if 错 == nil {
+				文案 = "会话#" + strconv.Itoa(会话号) + " 现在用 " + 得
+			}
+		}
+		回清单()
+	case "可用模型":
+		// 左栏「使用模型」那张卡的清单来源（老板 2026-12-14 定）：**问那一台 Pi 要它自己读到的模型表**，
+		// 不是服务端读盘拼的那一份——Pi 才是模型配置文件的消费者。回包：可用模型＝provider/id 一行一个。
+		会话号, 换错 := strconv.Atoi(strings.TrimSpace(表["会话ID"]))
+		if 换错 != nil || 会话号 <= 0 {
+			文案 = "没带会话号：问不到哪一台 Pi 的模型表。"
+		} else if 错误 = 写闸(工具); 错误 != nil {
+			文案 = ""
+		} else {
+			得, 记, 前, 错 := 问可用模型(会话号, int(用户ID))
+			错误 = 错
+			if 错 == nil {
+				// 一次问齐（老板 2026-12-14 令：一次收集到位，别让人等两控令）：清单＋它此刻在用哪个是同一条令换来的；
+				// 全局默认由服务端读盘补——插件那份上下文读不到 settings.json（core/extensions/types.ts:352 上只有
+				// modelRegistry／model／scopedModels），硬要它报就只能让它去踩文件，那不是扩展该干的事。
+				额外["可用模型"] = strings.Join(得, "\n")
+				额外["模型表标记"] = 记 // 空＝已重读且只给了可用表；刷新失败／全表 都要让界面说出口
+				额外["当前模型"] = 前  // 旧版插件不带这一行 → 空串，界面得说「没问到」而不是拿盘上那份扮
+				默, 默错 := 现默认模型(工具)
+				if 默 != "" {
+					额外["全局默认"] = 默
+				} else if 默错 != nil {
+					额外["全局默认话"] = 默错.Error()
+				}
+				文案 = fmt.Sprintf("一次问齐：%d 个可换模型；当前 %s", len(得), 截(前, 40))
+			}
+		}
+		回清单()
+	case "编辑区判定":
+		// 编辑区刚摆出某一行时一次问齐两颗钩的现值（老板 2026-12-13：是就打钩、不是就摘钩）：
+		//   全局默认＝服务端自己读盘，与那条会话在不在线无关；
+		//   此刻在用＝向那条会话的 Pi 现问（问不到就只把这一颗空着，不拖累上一颗）。
+		// ★两者都不落库、不缓存：拉一次用一次。
+		默, 默错 := 现默认模型(工具) // ★按当前选的那一家读（Pi／OpenCode／DeepSeek），不是只认 Pi
+		if 默 != "" {
+			额外["全局默认"] = 默
+		}
+		会话号, 号错 := strconv.Atoi(strings.TrimSpace(表["会话ID"]))
+		if 号错 != nil || 会话号 <= 0 {
+			额外["当前模型话"] = "没带会话号：比不出哪一条在用哪个模型（点「设为当前使用」可以挑一台在线智能体去设，不用先在左栏点行）"
+		} else {
+			得, 问错 := 问当前模型(会话号, int(用户ID))
+			if 问错 != nil {
+				额外["当前模型话"] = 问错.Error()
+			} else {
+				额外["当前模型"] = 得
+			}
+		}
+		if 默 == "" && 默错 != nil { // 连配置文件都摸不到才算这一次真的没成
+			错误 = 默错
+		}
 	case "探测":
 		文案, 额外["端点"], 额外["端点模型"], 错误 = 动作探测(表)
 	case "测试":

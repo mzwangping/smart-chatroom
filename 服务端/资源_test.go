@@ -88,7 +88,7 @@ func Test单文件上限是5G(t *testing.T) {
 func Test下载段原样往返(t *testing.T) {
 	for _, 路径 := range []string{
 		`C:\Windows\notepad.exe`,
-		`<运行根>\聊天室配置.txt`,
+		`<bin>\聊天室配置.txt`,
 		`D:\带空格 目录\文件名 (1).zip`,
 		`D:\`,
 	} {

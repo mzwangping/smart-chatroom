@@ -160,7 +160,7 @@ func 密钥区目录() string {
 			}
 		}
 	}
-	return filepath.Join(filepath.Dir(exe根()), 密钥区默认目录名)
+	return 推导密钥区默认("")
 }
 
 // 是盘根 C:\ 这种一级的根：filepath.Dir 回到自己就是盘根（以及 \\ 这类奇异值）。

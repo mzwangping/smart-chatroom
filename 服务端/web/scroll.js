@@ -1,6 +1,6 @@
 // scroll.js —— 滚动跟随（照 pi 源码 ScrollView 的语义搬过来，不是自己另发明一套）。
 //
-// 学的是 <pi 源码>\packages\tui\src\components\scroll-view.ts，抄的是它的**语义**：
+// 学的是 <PI源码目录>\packages\tui\src\components\scroll-view.ts，抄的是它的**语义**：
 //   1. 状态就一个布尔 followingEnd（是否跟手）——第 34、62 行；chat-viewport.ts:24 给它开了 follow:"end"。
 //   2. 判据是「滚到底＝在跟手」：scrollTo/scrollBy 里一律 next === maxScrollTop（第 132、157 行）。
 //   3. 内容变高时 updateLayout()：跟手就贴到新的 maxScrollTop，**不跟手就只把 scrollTop 夹进合法区间，

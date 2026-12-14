@@ -2,6 +2,8 @@
 
 给 [Pi](https://github.com/earendil-works/pi)（`@earendil-works/pi-coding-agent`）编码代理配的网页聊天室：服务端把 pi 会话的发言、思考、工具调用实时同步到浏览器，浏览器里的发言也能倒着送进 pi 的对话流。Go 服务端 ＋ 原生 JS 前端，无框架、无构建步骤。
 
+一个服务端可以同时管多台机器上的多个 pi 会话，界面上按主题归档，支持待办事务督工、附件、资源管理器、命令面板。
+
 ```
 服务端\            Go 服务端（net/http；SQLite 驱动直调 DLL；web\ 前端用 go:embed 打进 exe）
   web\             前端：滚屏、存档、附件、模型设置、资源管理（原生 JS，改完必须重建 exe）
@@ -15,7 +17,7 @@
 
 ## 构建与运行
 
-需要 Go 1.26+、Windows。pi 扩展侧需要 pi 本身（前端语法自检用 `node --experimental-strip-types --check`，别用 `node --check`，它不认 TS）。
+需要 Go 1.26+、Windows。pi 扩展侧需要 pi 本身。前端是 TS 的地方用 `node --experimental-strip-types --check` 自检，别用 `node --check`，它不认 TS。
 
 ```bat
 脚本\构建.bat          rem 产物直接落 bin\smart-chatroom.exe；加参数 测试 会先跑 go test
@@ -24,6 +26,10 @@
 ```
 
 或者直接 `cd 服务端 && go build -o ..\bin\smart-chatroom.exe .`。
+
+> 跑 `go test` 前先构建一次 exe：有两条测试（`Test档被占着不抢`、`Test盘上的档入库后取会话文件认得出`）要按运行根的 `bin\data\sqlite3secure.dll` 找驱动，而 `bin\` 属构建产物不入库 —— 没构建过就会报「按 exe 根…没找到驱动」，不是代码坏了。
+
+> `.bat` 一律 **GBK 无 BOM ＋ CRLF**，构建／部署脚本里还硬查码页 936。用 UTF-8 编辑器另存会把它们改坏。
 
 缺省监听 `127.0.0.1:38411`，`GET /health` 探活。
 
@@ -43,6 +49,14 @@
 | `监听` | `127.0.0.1:38411` | 走回环不经防火墙；对外请自行配 https |
 
 密钥区丢了 ＝ 库永远解不开，所有备份一起变砖。备份请连该目录一起备。
+
+> 另有三条硬线不随 `资源根` 放开，写死在代码里：整块盘的盘根不许删／改名／移走；密钥区连读都不给；数据库目录 `data\` 连读都不给。
+
+## ⚙设置里的「模型」
+
+设置面板的「模型」卡片用来给 pi 配模型：扫这台机器上已有的模型与工具，写进 pi 的 `models.json` 与 `settings.json`（即 pi 的 `<agent-dir>`）。
+
+配置根默认自动摸：已装好的插件区反推 → `PI_CODING_AGENT_DIR` → 当前用户 `.pi\agent` → 扫系统盘 `Users\*`，摸到第一条用哪条。同一台机器装了好几套 pi、或自动摸到的那份不是 pi 真在用的那份时，在配置里把 `Pi配置根=` 钉死到配置根本身那一层。
 
 ## 许可
 

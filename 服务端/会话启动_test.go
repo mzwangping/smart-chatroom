@@ -143,7 +143,7 @@ func Test拼命令行_可见开真控制台(t *testing.T) {
 	_, 参数, 界面 := 拼命令行(起会话参数{
 		会话目录: `C:\x\sessions`, 会话文件全名: `C:\x\sessions\a.jsonl`,
 		插件入口: `C:\proj\index.js`, 服务地址: "http://127.0.0.1:38411",
-		皮路径: `C:\npm\pi.cmd`, 标题: "会话 甲", 默认可见: true,
+		皮路径: `<npm 全局根>\pi.cmd`, 标题: "会话 甲", 默认可见: true,
 	})
 	// 本例没给 工程根 → 找不到 启动Pi.bat，走的正是退回直连那条；界面文案只认前缀，
 	// 后半句（走 bat / 退回直连）归下面两个专项断，别在这里拿全等卡住降级路径。
@@ -153,7 +153,7 @@ func Test拼命令行_可见开真控制台(t *testing.T) {
 	一行 := strings.Join(参数, " ")
 	// 没有 启动Pi.bat 时走直连：目标交给 cmd /c，所以不走文件关联、不招 cmd /K 跟班黑窗。
 	// 标题不再出现在命令行：start 只认引号串当标题，而引号会让 start 罢工（见 start裸写安全）。
-	for _, 必含 := range []string{"/d", "/c", "start", "cmd /c ", `C:\npm\pi.cmd`} {
+	for _, 必含 := range []string{"/d", "/c", "start", "cmd /c ", `<npm 全局根>\pi.cmd`} {
 		if !strings.Contains(一行, 必含) {
 			t.Errorf("缺 %q\n实际：%s", 必含, 一行)
 		}
@@ -178,7 +178,7 @@ func Test拼命令行_可见开真控制台(t *testing.T) {
 	if 参数[2] != "start" || 参数[3] != "cmd" || 参数[4] != "/c" {
 		t.Errorf("形状要的是 start cmd /c <目标>（不带 /wait），实际 [%q %q %q]", 参数[2], 参数[3], 参数[4])
 	}
-	if 参数[len(参数)-1] != `C:\npm\pi.cmd` {
+	if 参数[len(参数)-1] != `<npm 全局根>\pi.cmd` {
 		t.Errorf("pi 本体必须是最后一个——它后面不许再挂任何参数：%s", 一行)
 	}
 }
@@ -333,7 +333,7 @@ func Test拼命令行_可见优先走启动bat(t *testing.T) {
 	if 错误 := os.WriteFile(bat, []byte("@echo off\r\n"), 0o644); 错误 != nil {
 		t.Fatal(错误)
 	}
-	程序, 参数, 界面 := 拼命令行(起会话参数{皮路径: `C:\npm\pi.cmd`, 标题: "会话 甲", 工程根: 根, 默认可见: true})
+	程序, 参数, 界面 := 拼命令行(起会话参数{皮路径: `<npm 全局根>\pi.cmd`, 标题: "会话 甲", 工程根: 根, 默认可见: true})
 	合 := strings.Join(参数, " ")
 	if 程序 != "cmd.exe" {
 		t.Errorf("还是得用 cmd.exe 跑 bat，实际 %q", 程序)
@@ -369,9 +369,9 @@ func Test拼命令行_可见优先走启动bat(t *testing.T) {
 // Test拼命令行_没bat退回直连 钉住降级：开发树没构建、部署漏拷 bat 时，“+”照样按得动，
 // 只是多一层跟班黑窗——宁可降级也别让会话起不来。
 func Test拼命令行_没bat退回直连(t *testing.T) {
-	_, 参数, 界面 := 拼命令行(起会话参数{皮路径: `C:\npm\pi.cmd`, 标题: "会话 甲", 工程根: t.TempDir(), 默认可见: true})
+	_, 参数, 界面 := 拼命令行(起会话参数{皮路径: `<npm 全局根>\pi.cmd`, 标题: "会话 甲", 工程根: t.TempDir(), 默认可见: true})
 	合 := strings.Join(参数, " ")
-	if 参数[len(参数)-1] != `C:\npm\pi.cmd` {
+	if 参数[len(参数)-1] != `<npm 全局根>\pi.cmd` {
 		t.Errorf("没 bat 要退回直连 pi.cmd，实际末位 %q", 参数[len(参数)-1])
 	}
 	if strings.Contains(合, "/wait") {
@@ -403,7 +403,7 @@ func Test拼命令行_括号路径照样走bat(t *testing.T) {
 	if 错误 := os.WriteFile(filepath.Join(根, "启动Pi.bat"), []byte("@echo off\r\n"), 0o644); 错误 != nil {
 		t.Fatal(错误)
 	}
-	_, 参数, 界面 := 拼命令行(起会话参数{皮路径: `C:\npm\pi.cmd`, 标题: "会话 甲", 工程根: 根, 默认可见: true})
+	_, 参数, 界面 := 拼命令行(起会话参数{皮路径: `<npm 全局根>\pi.cmd`, 标题: "会话 甲", 工程根: 根, 默认可见: true})
 	if 参数[len(参数)-1] != filepath.Join(根, "启动Pi.bat") {
 		t.Errorf("带括号也要走 bat（路径由 Go 加引号，不再是 start 裸写），实际末位 %q", 参数[len(参数)-1])
 	}

@@ -35,7 +35,11 @@ func 新建前端路由() http.Handler {
 		// 不含 .html → 首页永远没 no-cache，浏览器按启发式强缓存旧页，表现就是"服务端更新了、
 		// 页面还是旧的"。
 		if strings.HasSuffix(路径, ".html") || strings.HasSuffix(路径, ".css") || strings.HasSuffix(路径, ".js") {
-			响应.Header().Set("Cache-Control", "no-cache")
+			// ★no-store，不写 no-cache：前端是 go:embed 进 exe 的（embed.FS 里文件 ModTime 是零值），
+			//   http.FileServer 因此**发不出 ETag/Last-Modified**，no-cache 没有验证器可用，浏览器就直接拿旧副本
+			//   渲染——改完前端、后端也重启了，页面上还是上一版文案，只能手动强刷（2026-12-07 左栏 等候时间
+			//   就这么被卡住过：服务端 /app.js 已是新版，老板屏幕上仍是旧形状）。局域网重下 100KB 不算代价。
+			响应.Header().Set("Cache-Control", "no-store")
 		}
 
 		// 找不到就呰实 404，**不做 SPA 回退**。

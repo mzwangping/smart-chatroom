@@ -46,6 +46,9 @@
 .md-列>li::marker{color:var(--mdListBullet)}
 .md-尺{border:0;border-top:1px solid var(--mdHr);margin:var(--行高) 0}
 .md-链{color:var(--mdLink);text-decoration:underline}
+.md-总结链{color:var(--mdLink);border-bottom:1px dashed var(--mdLink);cursor:pointer}
+.md-总结链:hover{border-bottom-style:solid}
+@media (pointer:coarse),(hover:none){.md-总结链{padding:2px 5px}}
 .md-删{opacity:.72;text-decoration:line-through}
 .md-址{color:var(--mdLinkUrl);font-size:11px;word-break:break-all}
 .md-图{display:block;max-width:min(100%,520px);max-height:340px;margin:calc(var(--行高) / 2) 0;
@@ -125,7 +128,24 @@
   const 盘图址 = (径) => "/盘图?径=" + encodeURIComponent(String(径).trim());
   const 图名 = (径) => String(径).split(/[\\/]/).pop();
 
+  // 总结链式 认「[显示文字](总结:123)」——总结之间互指的那颗文字按钮（老板 2026-12-07 定）。
+  // ★绑的是 发言记录.ID（老板：ID 不变，链接就不会失效），不是标题——标题会改，改了就断。
+  // ★为什么不在 行内式 里加一个分支：那个正则的捕获组编号跟 添行内文 里的 匹[N] 一对一写死（见上面那条注释），
+  //   加一支要把后面全重排；而地址长什么样是 添链接 自己就能判的事，正则一个字都不用动。
+  const 总结链式 = /^总结:(\d{1,9})$/;
+
   function 添链接(父, 文字, 地址) {
+    const 总 = 总结链式.exec(String(地址 || "").trim());
+    if (总) {
+      // 不建 <a>：一是 安全协议 那道白名单只放 https|mailto，站内的东西不该去挤它（实测会被挡成一片字面文本）；
+      // 二是下面那句 链.target="_blank" 会把「点开另一份总结」甩到新标签页，阅读整份就散了。
+      // 它本质是个动作而不是一个地址 → 只摆个带号的数据口子，点开交给 summary.js（它认 data-总结，全程 POST，地址栏不动）。
+      const 钮 = 建("span", "md-总结链", 文字 || ("总结 #" + 总[1]));
+      钮.setAttribute("data-总结", 总[1]);
+      钮.title = "点开这份总结（发言记录 #" + 总[1] + "）";
+      父.appendChild(钮);
+      return;
+    }
     if (!安全协议(地址)) {
       // 白名单外：整段原样回显。不做 <a>，也不悄悄丢掉——丢了人就看不出这里本来有个地址。
       父.appendChild(document.createTextNode(`[${文字}](${地址})`));

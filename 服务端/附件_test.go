@@ -229,7 +229,10 @@ func Test重复上传各留记录共用文件(t *testing.T) {
 	if filepath.Base(filepath.FromSlash(第一次.相对路径)) != 该叫 {
 		t.Errorf("落盘名不是内容的 sha256：%s（应为 %s）", 第一次.相对路径, 该叫)
 	}
-	项, 错误 := os.ReadDir(filepath.Join(根, "tmp", "附件"))
+	// ★数的是 运行根\tmp 顶层，不带子目录：老板 2026-12-02 把口径定成「<运行根>\tmp\<sha256>.<扩展名>」
+	// 平铺一层（附件.go 的 附件临时相对="tmp"），旧的 tmp\附件\ 那一层早停了——代码不再建它，
+	// 测试还去那儿数就只会报「目录不存在」，把“同一张图只落一份”这件真事挡在外面。
+	项, 错误 := os.ReadDir(filepath.Join(根, "tmp"))
 	if 错误 != nil {
 		t.Fatal(错误)
 	}
@@ -385,8 +388,23 @@ func Test盘图只放放行根内的图(t *testing.T) {
 	}
 
 	// ③之二 系统临时文件夹里那张要放行（老板 2026-12-02：截图的临时文件在网页端就放在 %TEMP% 下）。
-	// t.TempDir() 本来就在系统 temp 树里，拿来当哨的靶子正合适。
-	临图 := filepath.Join(t.TempDir(), "截图.png")
+	// ★靶子显式取 %TEMP%／%TMP%，不用 t.TempDir()：构建.bat 把 GOTMPDIR 钉进项目 tmp（那是给 go build 的
+	//   中间文件用的，本意没错），而 t.TempDir() 也吃 GOTMPDIR —— 靶子会被挪进运行根内，这条本该验
+	//   「运行根之外的系统 temp 要放行」的测试就悄悄变成验「越界该挡」，2026-12-13 构建时就报了假失败。
+	//   测试的语义依赖系统 temp，那就自己把它取准，别跟着别人的临时目录跑。
+	临根 := strings.TrimSpace(os.Getenv("TEMP"))
+	if 临根 == "" {
+		临根 = strings.TrimSpace(os.Getenv("TMP"))
+	}
+	if 临根 == "" {
+		t.Skip("环境里没有 TEMP／TMP，这条验不了系统 temp 放行，跳过")
+	}
+	临目, 临错 := os.MkdirTemp(临根, "盘图放行-")
+	if 临错 != nil {
+		t.Fatalf("在系统 temp（%s）下开靶子目录失败：%v", 临根, 临错)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(临目) })
+	临图 := filepath.Join(临目, "截图.png")
 	if 错误 := os.WriteFile(临图, 假PNG, 0o644); 错误 != nil {
 		t.Fatal(错误)
 	}
