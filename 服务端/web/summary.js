@@ -8,6 +8,9 @@
 // 2026-11-23 口径收口（老板定）：**总结就是被我标记出来的那些发言**，不做原文搬运，所以
 // 只有两个动作——打上标记 / 摘掉标记，外加把标记过的挑出来读和改：
 //   /收为总结（打标记） /取消总结（摘标记） /作废发言（丢掉，状态→0）
+// ★界面上这颗钮叫「删除」，走的就是 /作废发言（老板 2026-12-15 定：界面上的删除，后台就是作废）。
+//   接口名、函数名、库里那个 状态=0 一律保持「作废」不动——只有用户看得见的字改口径。
+//   办成了也不再报"删了哪几条"（同一天令）：重拉一次，哪些没了人自己看得见。
 //   /总结列表 /总结读取 /总结保存（读全文、改正文；总结ID=0 是「在总结面板里新写一份」）
 // ★界面上**没有**「删除总结」：摘掉标记它就回发言台账，要真丢掉去「我的发言」里作废。
 //   全库不发 DROP、不发 DELETE——除了 状态=0，没有任何一条路能把说过话的字弄没。
@@ -64,17 +67,22 @@
 .发钮:disabled{opacity:.38;cursor:default}
 .发钮:disabled:hover{background:var(--底)}
 .发钮.危险{border-color:var(--error);color:var(--error)}
-.发言文{padding:6px 10px 8px;border:1px solid var(--边);border-radius:8px;background:var(--底)}
-/* .查选 在 app.css 里是绝对定位（旧版勾在正文左边）；这里勾放在行首那张标签条里，
-   绝对定位会把它抽到块外面去，就地盖回 static。运行时注入的 style 排在 app.css 后面，盖得住。 */
-.发言文 .查选{position:static;margin:0 4px 0 0;accent-color:var(--success);cursor:pointer;vertical-align:middle}
+.发言文{display:flex;align-items:flex-start;gap:7px;padding:6px 10px 8px;border:1px solid var(--边);
+  border-radius:8px;background:var(--底)}
+/* .查选 在 app.css 里是绝对定位（旧版勾在正文左边）；这里勾是内容左边那一格，
+   绝对定位会把它抽到块外面去，就地盖回 static。运行时注入的 style 排在 app.css 后面，盖得住。
+   ★勾不许再占一整行，也不许缩没：手机上没有 hover，不能靠悬停才露出来（老板 12-06 说过手机上没法操作）。 */
+.发言文 .查选{position:static;flex:0 0 auto;margin:3px 0 0;accent-color:var(--success);cursor:pointer}
+/* 一条只摆内容：#号、时间、状态、可撤回、会话号、钦没钦定这一排标签全摘了（老板 2026-12-15 令）。
+   左边框颜色把两件事留着：绿＝我说的话，黄＝已钦定（.我／.已钦 早写着，不靠文字也认得出）。 */
 .发言文.我{border-left:2px solid var(--success)}
 .发言文.已钦{border-left-color:var(--warning)}
-.发言标{font-size:11px;color:var(--muted);margin-bottom:3px;display:flex;gap:8px;flex-wrap:wrap}
-.发言正{white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.5}
-.钦标{color:var(--warning)}
+.发言正{flex:1 1 auto;min-width:0;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.5}
 .总列{display:flex;flex-direction:column;gap:6px;padding:8px 0}
-.总行{padding:6px 10px;border:1px solid var(--边);border-radius:8px;background:var(--底);cursor:pointer}
+.总行{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--边);border-radius:8px;background:var(--底);cursor:pointer}
+/* 行左边那颗勾才是「全选」的作用对象（老板 2026-12-15 指出：顶上光有个全选框，下面没有可勾的东西，
+   那个框就是空转的）。勾不缩、不越界，手机上也要点得到。 */
+.总勾{flex:0 0 auto;margin:0;accent-color:var(--success);cursor:pointer;width:15px;height:15px}
 .总行:hover{border-color:var(--border)}
 .总行.当前{border-color:var(--success)}
 .总主{font-size:12px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap}
@@ -101,8 +109,22 @@
   border:1px dashed var(--边);cursor:zoom-in}
 .总行.选中{border-color:var(--success);background:var(--toolSuccessBg)}
 .工排{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:7px 8px;border-top:1px solid var(--边)}
-.总结题{flex:0 0 auto;padding:6px 9px;border-radius:8px;border:1px solid var(--borderMuted);background:var(--底);
-  color:var(--text);font-size:14px}
+.题行{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+/* 标题只用来「认这份是哪份」，占一整行是浪费（老板 2026-12-14 令：收一收，省出的地方做内容搜索）。
+   flex-basis 34 格但允许收缩，窄屏下先缩标题，不许把搜索框挤没。 */
+.总结题{flex:0 1 34ch;min-width:10ch;padding:6px 9px;border-radius:8px;border:1px solid var(--borderMuted);
+  background:var(--底);color:var(--text);font-size:14px}
+.页搜{flex:1 1 18ch;min-width:12ch;display:flex;gap:5px;align-items:center;padding:3px 7px;
+  border-radius:8px;border:1px solid var(--borderMuted);background:var(--底)}
+.页搜:focus-within{border-color:var(--success)}
+.页搜字{flex:1 1 auto;min-width:4ch;border:none;background:transparent;color:var(--text);font-size:13px;
+  outline:none;padding:2px 0}
+.页搜数{font-size:12px;color:var(--muted);white-space:nowrap;min-width:3.2em;text-align:right}
+.页搜钮{border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:12px;padding:2px 5px;
+  border-radius:5px;line-height:1.2}
+.页搜钮:hover{color:var(--text);background:rgba(255,255,255,.08)}
+mark.页击{background:rgba(247,201,72,.33);color:inherit;border-radius:2px}
+mark.页前{background:var(--success);color:#10151a}
 .说句{font-size:12px;color:var(--muted);margin-left:auto;white-space:normal}`;
 
   function 装样式() {
@@ -209,9 +231,22 @@
     if (锚) void 锚; // 锚只给调用方定位用，这里已经拿到坐标
   }
 
-  const 状态词 = (s) => ({ "-1": "撤回中", 0: "作废", 1: "待发", 2: "已交给插件", 3: "Pi 已用掉" })[String(s)] || String(s);
-  const 谁 = (条) => (Number(条.用户ID) > 0 ? "我" : "Pi"); // 人说的话才有 用户ID；发言人类型 那列 11-23 删了
+  // 状态词／谁 这两个助手随徽章行一起退役了（2026-12-15：一条只摆内容，没地方摆状态字）。
+  // ★要想知道一条是什么状态，看左边框：绿＝我说的，黄＝已钦定；作废／撤回中的本来就不在这份名单里。
   const 时刻 = (毫秒) => new Date(Number(毫秒) || 0).toLocaleString("zh-CN", { hour12: false });
+  // 挂定位：把这条的定位数据钉在块上。**字不摆不等于号没了**（老板 2026-12-15 特别叮嘱：
+  // 只是界面上不显示，定位功能不能删——下一步就是「删除选中」）。
+  // ★原先这些值只以文字形式摆在徽章行上，等于「靠看得见的字定位」；摘了字就得改成 data-* 挂着，
+  //   否则将来 删除选中 想知道「勾的这几条是几号、能不能删」只能回头去内存数组里捞。
+  const 挂定位 = (块, 条) => {
+    const 数 = 块.dataset;
+    数.条ID = String(条.ID);
+    数.会话ID = String(条.会话ID || 0);
+    数.状态 = String(条.状态); // -1 撤回中 0 作废 1 待发 2 已交给插件 3 Pi 已用掉
+    数.用户ID = String(条.用户ID || 0);
+    数.可撤回 = 条.可撤回 === true ? "1" : "";
+    数.总结 = String(条.总结); // 1＝已钦定（界面上靠左边框那道黄色认，不摆字）
+  };
   const ID串 = (号集) => 号集.join(",");
 
   // ── 主题发言（发言框那个「＋」里那两项用）：发言记录里捞回来，勾选着处理（标记为总结／取消标记／作废／撤回）──
@@ -296,27 +331,18 @@
         块.className = "发言文" + (Number(条.用户ID) > 0 ? " 我" : "") + (Number(条.总结) === 1 ? " 已钦" : "");
         const 勾 = document.createElement("input");
         勾.type = "checkbox"; 勾.className = "查选"; 勾.checked = 选中.has(String(条.ID));
-        勾.title = "勾上才能标记／取消标记／作废";
+        勾.title = "勾上才能标记／取消标记／删除";
         勾.addEventListener("change", () => {
           const 键 = String(条.ID);
           if (勾.checked) 选中.add(键); else 选中.delete(键);
           计数.textContent = `显示 ${现.length} / ${全.length} · 已勾 ${选中.size}`;
         });
-        const 标 = document.createElement("div"); 标.className = "发言标";
-        const 加标 = (文, 类) => {
-          const 片 = document.createElement("span");
-          片.textContent = 文;
-          if (类) 片.className = 类;
-          return 片;
-        };
-        标.append(
-          勾,
-          加标(谁(条)), 加标("#" + 条.ID), 加标(时刻(条.时间)), 加标(状态词(条.状态)),
-          加标("会话#" + 条.会话ID),
-          Number(条.总结) === 1 ? 加标("已钦定·永久保留", "钦标") : 加标("未钦定"),
-        );
+        // 一条只摆内容（老板 2026-12-15 令）：#号／时间／状态／会话号／钦定这些字全不摆。
+        // ★不摆字不等于删数据——挂定位 把这些值照挂在块上（data-*），下一步的「删除选中」靠它认号。
+        // 勾也必须留：勾上才能标记／作废／撤回，摘了它下面那排按钮就全成了摆设。
+        挂定位(块, 条);
         const 正 = document.createElement("div"); 正.className = "发言正"; 正.textContent = 条.内容;
-        块.append(标, 正);
+        块.append(勾, 正);
         体.appendChild(块);
       });
     }
@@ -330,7 +356,15 @@
       if (号.length === 0) { 提示("先勾上至少一条"); return; }
       const 结 = await 后JSON(路径, 字段 || { 发言IDs: ID串(号) });
       if (结.状态 !== "ok") { 提示(问句 + "没成：" + (结.原因 || "服务端拒绝")); return; }
-      提示(`${问句}：勾了 ${号.length} 条，服务端实际改动 ${结.改动数} 条。` + (结.文案 || "") + "（列表已重拉）");
+      // 办成了**不摆"删了哪几条"**（老板 2026-12-15 令）：重拉一次，哪些没了用户自己看得见。
+      // 但「一条都没动」是另一回事，必须吭声——不吭就是静默失败（等同骗人）。
+      // /作废发言 的 SQL 带三道豁免：总结=1 动不了、状态 -1 撤回中动不了、状态 0 早删过的不重复动，
+      // 所以勾一批里全是这几种时，服务端回 改动数=0，库里一个字没变。
+      if (Number(结.改动数 || 0) === 0) {
+        提示(问句 + "一条都没改动：勾的这些要么已钦定（要先取消标记），要么正在撤回中、要么早就删过了");
+        await 重拉();
+        return;
+      }
       await 重拉();
     }
 
@@ -369,14 +403,15 @@
           说明: "只写 总结=1，一个状态都不碰：这句照样能再发、也留在时间线里，只是从此在「我的总结」里一眼找得回来",
           动作: () => { void 批量("/收为总结", null, "标记"); } },
         { 名: 数 ? `取消标记 ${数} 条` : "取消标记", 灰: 数 === 0,
-          说明: "从「我的总结」里摘掉，回到普通发言。要丢掉它：先取消标记，再点下面的「作废」",
+          说明: "从「我的总结」里摘掉，回到普通发言。要丢掉它：先取消标记，再点下面的「删除」",
           动作: () => { void 批量("/取消总结", null, "取消标记"); } },
         { 名: 数 ? `撤回 ${数} 条` : "撤回", 灰: 数 === 0,
           说明: "只有还没被 Pi 用掉的撤得回；撤成功后原文放回发言框",
           动作: () => { void 撤回所选(); } },
-        { 名: 数 ? `作废 ${数} 条` : "作废", 灰: 数 === 0, 危险: true, 确认: "再点一次真作废",
-          说明: "状态→0，等同于从没说过（字仍留在库里，不发 DELETE）。标记过的挡在门外，先取消标记",
-          动作: () => { void 批量("/作废发言", null, "作废"); } },
+        // 界面上叫「删除」，走的就是 /作废发言（状态→0）。★这层映射只有这一处，别再新增第二颗钮。
+        { 名: 数 ? `删除 ${数} 条` : "删除", 灰: 数 === 0, 危险: true, 确认: "再点一次真删除",
+          说明: "等同于从没说过（字仍留在库里，不发 DELETE）。标记过的挡在门外，先取消标记",
+          动作: () => { void 批量("/作废发言", null, "删除"); } },
         { 名: "关闭", 动作: 关层 },
       ], 尺.left, 尺.bottom + 4, 题钮);
     };
@@ -447,7 +482,7 @@
       全 = 结.发言 || [];
       // 题名只留「我的发言 ▾」（老板 12-03：题名那一长串太吃宽度，要腾位置摆钮）；范围与条数进悬停。
       题钮.title = 范围 === "全部"
-        ? `全部会话里我说过的话，共 ${全.length} 条 ▸ 点开是菜单（标记/作废/撤回都在那儿）`
+        ? `全部会话里我说过的话，共 ${全.length} 条 ▸ 点开是菜单（标记/删除/撤回都在那儿）`
         : `会话#${结.会话ID} ${会话名 || ""} 里我说过的话，共 ${全.length} 条 ▸ 点开是菜单`;
       画();
     }
@@ -466,8 +501,8 @@
       if (现.length === 0) {
         const 空 = document.createElement("div"); 空.className = "查空";
         空.textContent = 范围 === "全部"
-          ? "没找到你还没作废的发言（换个勾或清空搜索框再试试）"
-          : "这个会话里没找到你还没作废的发言（换个勾或清空搜索框再试试）";
+          ? "没找到你还没删除的发言（换个勾或清空搜索框再试试）"
+          : "这个会话里没找到你还没删除的发言（换个勾或清空搜索框再试试）";
         体.appendChild(空);
         return;
       }
@@ -476,26 +511,17 @@
         块.className = "发言文 我" + (Number(条.总结) === 1 ? " 已钦" : "");
         const 勾 = document.createElement("input");
         勾.type = "checkbox"; 勾.className = "查选"; 勾.checked = 选中.has(String(条.ID));
-        勾.title = "勾上才能标记／取消标记／作废／撤回";
+        勾.title = "勾上才能标记／取消标记／删除／撤回";
         勾.addEventListener("change", () => {
           const 键 = String(条.ID);
           if (勾.checked) 选中.add(键); else 选中.delete(键);
           计数.textContent = `显示 ${现.length} / ${全.length} · 已勾 ${选中.size}`;
         });
-        const 标 = document.createElement("div"); 标.className = "发言标";
-        const 加标 = (文, 类) => {
-          const 片 = document.createElement("span");
-          片.textContent = 文;
-          if (类) 片.className = 类;
-          return 片;
-        };
-        标.append(
-          勾, 加标("#" + 条.ID), 加标(时刻(条.时间)), 加标(状态词(条.状态)),
-          条.可撤回 === true ? 加标("可撤回") : 加标(""),
-          Number(条.总结) === 1 ? 加标("已钦定·永久保留", "钦标") : 加标("未钦定"),
-        );
+        // 一条只摆内容（老板 2026-12-15 令）。「可撤回」这类状态字也不摆——撤回那颗按钮自己会照
+        // 条.可撤回 决定能不能点，界面上再摆一排字是重复；值本身由 挂定位 挂在块上，随时拿得到。
+        挂定位(块, 条);
         const 正 = document.createElement("div"); 正.className = "发言正"; 正.textContent = 条.内容;
-        块.append(标, 正);
+        块.append(勾, 正);
         体.appendChild(块);
       });
     }
@@ -544,7 +570,15 @@
       if (号.length === 0) { 提示("先勾上至少一条"); return; }
       const 结 = await 后JSON(路径, { 发言IDs: 号.join(",") });
       if (结.状态 !== "ok") { 提示(问句 + "没成：" + (结.原因 || "服务端拒绝")); return; }
-      提示(`${问句}：勾了 ${号.length} 条，服务端实际改动 ${结.改动数} 条。` + (结.文案 || "") + "（列表已重拉）");
+      // 同 主题发言 那处：办成了不摆话，重拉一次让人自己看见哪些没了（老板 2026-12-15 令）。
+      // 但「一条都没动」是另一回事，必须吭声——不吭就是静默失败（等同骗人）。
+      // /作废发言 的 SQL 带三道豁免：总结=1 动不了、状态 -1 撤回中动不了、状态 0 早删过的不重复动，
+      // 所以勾一批里全是这几种时，服务端回 改动数=0，库里一个字没变。
+      if (Number(结.改动数 || 0) === 0) {
+        提示(问句 + "一条都没改动：勾的这些要么已钦定（要先取消标记），要么正在撤回中、要么早就删过了");
+        await 重拉();
+        return;
+      }
       await 重拉();
     }
 
@@ -567,14 +601,15 @@
         { 名: "全选可见项", 动作: () => { 筛子().forEach((条) => 选中.add(String(条.ID))); 画(); } },
         { 名: "取消全选", 动作: () => { 选中.clear(); 画(); } },
         { 名: 数 ? `取消标记 ${数} 条` : "取消标记", 灰: 数 === 0,
-          说明: "从「我的总结」里摘掉，回到普通发言。要丢掉它：先取消标记，再点下面的「作废」",
+          说明: "从「我的总结」里摘掉，回到普通发言。要丢掉它：先取消标记，再点下面的「删除」",
           动作: () => { void 批量("/取消总结", "取消标记"); } },
         { 名: 数 ? `撤回 ${数} 条` : "撤回", 灰: 数 === 0,
           说明: "只有还没被 Pi 用掉的才撤得回；撤成功后原文放回发言框",
           动作: () => { void 撤回所选(); } },
-        { 名: 数 ? `作废 ${数} 条` : "作废", 灰: 数 === 0, 危险: true, 确认: "再点一次真作废",
-          说明: "状态→0，等同于从没说过（字仍留在库里，不发 DELETE）。标记过的挡在门外，先取消标记",
-          动作: () => { void 批量("/作废发言", "作废"); } },
+        // 界面上叫「删除」，走的就是 /作废发言（状态→0）。★跟上面那处同一个口径，别写成两种名字。
+        { 名: 数 ? `删除 ${数} 条` : "删除", 灰: 数 === 0, 危险: true, 确认: "再点一次真删除",
+          说明: "等同于从没说过（字仍留在库里，不发 DELETE）。标记过的挡在门外，先取消标记",
+          动作: () => { void 批量("/作废发言", "删除"); } },
         { 名: "重拉一遍", 动作: () => { void 重拉(); } },
         { 名: "关闭", 动作: 关层 },
       ], 尺.left, 尺.bottom + 4, 题钮);
@@ -651,14 +686,29 @@
       排.appendChild(钮);
       return 钮;
     };
-    const 上钮 = 造("↑ 上移", "选中那条往上挪一格（只改 排序 那一列）", () => void 挪("上"));
-    const 下钮 = 造("↓ 下移", "选中那条往下挪一格", () => void 挪("下"));
-    const 顶钮 = 造("置顶", "摆到第一位", () => void 挪("顶"));
-    const 底钮 = 造("置底", "摆到最后一位", () => void 挪("底"));
-    const 开钮 = 造("打开", "进编辑器（跟双击选中的那一行一样）", () => { if (挑) void 开总结编辑(挑); });
+    // 勾集：每行左边那颗勾的集合（键是发言记录号）。**删除只认它**——没勾上就等于没选中，
+    // 一颗钮也不该动（老板 2026-12-15 令：有了选择对象才能删除）。
+    const 勾集 = new Set();
+    // 「全选」框（老板 2026-12-15 令：摆在 ↑上移 左边）：它管的对象就是每行那颗勾，全勾／全松。
+    const 全选架 = document.createElement("label"); 全选架.className = "发勾";
+    const 全选 = document.createElement("input"); 全选.type = "checkbox";
+    全选架.append(全选, document.createTextNode("全选"));
+    全选.title = "把当前筛出来的每一行都勾上／全松开（删除只作用在勾上的那些行上）";
+    排.insertBefore(全选架, 排.firstChild);
+    const 上钮 = 造("↑ 上移", "把单击高亮那条往上挪一格（只改 排序 那一列；行上的勾是给「删除」的）", () => void 挪("上"));
+    const 下钮 = 造("↓ 下移", "把单击高亮那条往下挪一格", () => void 挪("下"));
+    const 顶钮 = 造("置顶", "把高亮那条摆到第一位", () => void 挪("顶"));
+    const 底钮 = 造("置底", "把高亮那条摆到最后一位", () => void 挪("底"));
+    const 开钮 = 造("打开", "进编辑器（打开单击高亮的那一行，跟双击它一样）", () => { if (挑) void 开总结编辑(挑); });
     造("新建", "起一份空白页（回来它就排在最前：排序=0、时间最新）", () => void 开总结编辑(0));
-    const 摘钮 = 造("取消标记", "把选中的那份摘回普通发言：字一个没少。要丢掉再去「我的发言」里作废",
+    const 摘钮 = 造("取消标记", "把单击高亮的那一份摘回普通发言：字一个没少。要彻底丢掉，勾上行再点旁边的「删除」",
       () => void 摘选中());
+    // 「删除」（老板 2026-12-15 令：摆 取消标记 右边，后台就是作废）。
+    const 删钮 = 造("删除", "只删**勾上的那些行**（没勾就点不动）：等同从没说过（库里 状态→0，行与字留着，界面上没有恢复入口）。\n"
+      + "先摘掉钦定标记才能作废——/作废发言 对 总结=1 的行是豁免的，直接作废一条都动不了",
+      () => void 删选中());
+    删钮.disabled = true;
+    const 删armed = { 刻: 0 };
     const 关钮 = 造("关闭", "关掉这一层，回聊天室", 关层);
     排.insertBefore(说句, 关钮);
     层.append(栏, 体, 排);
@@ -718,13 +768,29 @@
           (Number(项.会话ID) > 0 ? ` · 会话#${项.会话ID}` : " · 不带会话") + ` · ${时刻(项.时间)}`;
         const 题 = document.createElement("div"); 题.className = "总摘";
         题.textContent = 认(项);
-        行.append(题);
-        行.title = `${元信息}\n单击选中；双击打开`;
+        // 行左边那颗勾：它才是「全选」与「删除」的作用对象。点勾不许顺带把整行选中（两回事）。
+        const 勾 = document.createElement("input");
+        勾.type = "checkbox"; 勾.className = "总勾"; 勾.checked = 勾集.has(String(项.ID));
+        勾.title = "勾上＝列入「删除」的对象";
+        勾.addEventListener("click", (事) => 事.stopPropagation());
+        勾.addEventListener("change", () => {
+          const 键 = String(项.ID);
+          if (勾.checked) 勾集.add(键); else 勾集.delete(键);
+          画();
+        });
+        行.append(勾, 题);
+        行.title = `${元信息}\n单击高亮（上移/置顶/打开/取消标记 认它）；双击打开；勾上框＝列入「删除」对象`;
         行.addEventListener("click", () => { 挑 = Number(项.ID); 画(); });
         行.addEventListener("dblclick", () => { 挑 = Number(项.ID); void 开总结编辑(挑); });
         列.appendChild(行);
       });
-      const 显 = 列表.filter(筛中).length;
+      const 筛出们 = 列表.filter(筛中);
+      const 显 = 筛出们.length;
+      // ★看不见的勾就地松开：切了主题筛／换了搜索词，那些行根本没画出来，留着勾就是"屏上看不见、
+      //   一删却会中"。宁可让人重勾一遍，也不能删他没看见的东西。
+      筛出们.forEach((项) => { if (!Number(项.ID)) 勾集.delete(String(项.ID)); });
+      const 还在 = new Set(筛出们.map((项) => String(项.ID)));
+      [...勾集].forEach((键) => { if (!还在.has(键)) 勾集.delete(键); });
       if (显 === 0) {
         const 空 = document.createElement("div"); 空.className = "查空";
         空.textContent = 有筛()
@@ -733,7 +799,10 @@
         列.appendChild(空);
       }
       计数.textContent = `共 ${列表.length} 份` + (有筛() ? ` · 筛出 ${显}（点下拉可放回全部主题）` : "") +
-        (挑 ? ` · 选中 #${挑}` : " · 未选中");
+        (挑 ? ` · 高亮 #${挑}` : " · 未高亮") + (勾集.size ? ` · 已勾 ${勾集.size}` : "");
+      // 全选框照当下真实状态回显：筛出的行全勾上才算勾；一个没勾就松开
+      全选.checked = 显 > 0 && [...勾集].every((键) => 还在.has(键)) && 勾集.size === 显;
+      删钮.disabled = 勾集.size === 0 || 忙;
       const 有 = 挑中() !== null;
       [上钮, 下钮, 顶钮, 底钮].forEach((钮) => { 钮.disabled = !有 || 忙 || !能摆(); });
       开钮.disabled = !有;
@@ -761,7 +830,7 @@
       }
       列表 = 结.总结 || [];
       主题清单 = 结.主题 || [];
-      if (挑 && !挑中()) 挑 = 0; // 选中的那份被摘了标记/作废掉了：就地丢掉选中，不摆一条不在名单里的
+      if (挑 && !挑中()) 挑 = 0; // 选中的那份被摘了标记／删掉了：就地丢掉选中，不摆一条不在名单里的
       // "0"＝未归档，永远是个合法的档（它不在主题清单里，别把它当成"那档没了"打回全部）；
       // 真主题被删了才回落到「全部主题」，否则一筛就空，看着像没数据。
       if (主题筛 !== "" && 主题筛 !== "0" && !主题清单.some((题) => String(题.ID) === 主题筛)) 主题筛 = "";
@@ -776,7 +845,7 @@
       if (!能摆()) { 提示("搜正文的时候摆不了：清空搜索框（那会儿手里只有命中的那几份，没有整列）"); return; }
       const 段 = 这一段();
       const 序 = 段.findIndex((格) => Number(格.项.ID) === 挑);
-      if (序 < 0) { 提示("先单击选中一行"); return; }
+      if (序 < 0) { 提示("先单击一行让它高亮（行上勾的框只给「删除」用，挪顺序不认勾）"); return; }
       const 位 = 段[序].位;
       const 到 = 向 === "上" ? (序 > 0 ? 段[序 - 1].位 : -1)
         : 向 === "下" ? (序 < 段.length - 1 ? 段[序 + 1].位 : -1)
@@ -799,6 +868,54 @@
     }
 
     // 危险项照旧版的规矩：第一下只变字，1.5 秒内再点一下才真做。
+    // 所选号：**只认勾上的那些行**（老板 2026-12-15 令：有了选择对象才能删除）。
+    // 顺序照 列表 走，不照 Set 的插入顺序——交出去的号稳，日志也好对。
+    const 所选号 = () => 列表.filter((项) => 筛中(项) && 勾集.has(String(项.ID))).map((项) => Number(项.ID));
+
+    // 删选中：界面上叫删除，后台是作废（状态→0，行与字留着）。**不可逆**——全库没有任何把发言状态
+    //   从 0 改回 >0 的代码，界面上也没有恢复入口，所以手势照 摘选中：1.5 秒内点两下才算数。
+    // ★必须两趟，顺序不能反：/作废发言 的 SQL 带 AND 总结=0，总结列表里每一条都是 总结=1，
+    //   直接作废就是一条都动不了（2026-12-15 读 发言状态.go:618 撞实的）。所以先 /取消总结 解掉豁免。
+    async function 删选中() {
+      const 号们 = 所选号();
+      if (号们.length === 0) { 提示("先勾上至少一行（行左边那颗框），或点「全选」把筛出的都勾上"); return; }
+      if (忙) return;
+      if (Date.now() - 删armed.刻 > 1500) {
+        删armed.刻 = Date.now();
+        删钮.textContent = "再点一次真删除"; 删钮.classList.add("危险");
+        setTimeout(() => { 删钮.textContent = "删除"; 删钮.classList.remove("危险"); }, 1600);
+        return;
+      }
+      删armed.刻 = 0; 删钮.textContent = "删除"; 删钮.classList.remove("危险");
+      const 串 = 号们.join(",");
+      忙 = true;
+      const 摘 = await 后JSON("/取消总结", { 发言IDs: 串 });
+      if (摘.状态 !== "ok") {
+        提示("删除没成：" + (摘.原因 || "服务端拒绝"));
+        忙 = false; await 拉(); return;
+      }
+      const 删 = await 后JSON("/作废发言", { 发言IDs: 串 });
+      if (删.状态 !== "ok") {
+        // 第一趟已经落了：这份现在是「没钦定的普通发言」，字一个没少，在「我的发言」里看得见。
+        提示("标记已摘、但没删成：" + (删.原因 || "服务端拒绝") + "（这份回到「我的发言」，字没丢）");
+        忙 = false; await 拉(); return;
+      }
+      if (Number(删.改动数 || 0) === 0) {
+        提示("删除一条都没改动（勾了 " + 号们.length + " 条）：要么正在撤回中、要么早就删过了");
+        忙 = false; await 拉(); return;
+      }
+      说句.textContent = ""; // 不报"删了哪几条"（老板 2026-12-15 令）：重拉完自己看得见，消失的就是删掉的
+      // 勾集与「全选」框都不用手动清：那几条从列表里没了之后，画() 会把看不见的勾就地松开
+      忙 = false; await 拉();
+    }
+
+    // 「全选」＝把当前筛出来的每一行都勾上／全松开（作用对象就是每行那颗勾）
+    全选.addEventListener("change", () => {
+      勾集.clear();
+      if (全选.checked) 列表.filter(筛中).forEach((项) => 勾集.add(String(项.ID)));
+      画();
+    });
+
     async function 摘选中() {
       const 项 = 挑中();
       if (!项 || 忙) return;
@@ -812,7 +929,7 @@
       忙 = true;
       const 结 = await 后JSON("/取消总结", { 发言IDs: String(项.ID) });
       if (结.状态 !== "ok") 提示("摘不掉：" + (结.原因 || "服务端拒绝"));
-      else 提示(`#${项.ID}「${认(项).slice(0, 20)}」已取消标记，回到发言台账（要丢掉去「我的发言」里作废）`);
+      else 提示(`#${项.ID}「${认(项).slice(0, 20)}」已取消标记，回到发言台账（要丢掉去「我的发言」里删除）`);
       await 拉();
       忙 = false;
     }
@@ -885,7 +1002,20 @@
     const 图选 = document.createElement("input"); 图选.type = "file"; 图选.accept = "image/*"; 图选.multiple = true; 图选.style.display = "none";
     const 文框 = document.createElement("div"); 文框.className = "总结文框";
     文框.append(正文, 文章);
-    单.append(题, 文框, 图选);
+    // 标题行右边那一格就是页内查找。命名带「找」字：顶栏那颗回退钮已经叫 上钮 了。
+    const 题行 = document.createElement("div"); 题行.className = "题行";
+    const 找架 = document.createElement("div"); 找架.className = "页搜";
+    const 词 = document.createElement("input"); 词.className = "页搜字"; 词.type = "text";
+    const 找数 = document.createElement("span"); 找数.className = "页搜数";
+    const 找上钮 = document.createElement("button"); 找上钮.className = "页搜钮"; 找上钮.type = "button"; 找上钮.textContent = "▲";
+    const 找下钮 = document.createElement("button"); 找下钮.className = "页搜钮"; 找下钮.type = "button"; 找下钮.textContent = "▼";
+    const 找清钮 = document.createElement("button"); 找清钮.className = "页搜钮"; 找清钮.type = "button"; 找清钮.textContent = "✕";
+    词.placeholder = "在这份里找…";
+    词.title = "只在**当前这一份**的正文里找（顶上列表那颗搜的是全库标题＋内容，两回事）。回车下一处，Shift+回车 上一处，Esc 清掉";
+    找上钮.title = "上一处（Shift+回车）"; 找下钮.title = "下一处（回车）"; 找清钮.title = "清掉搜索词";
+    找架.append(词, 找数, 找上钮, 找下钮, 找清钮);
+    题行.append(题, 找架);
+    单.append(题行, 文框, 图选);
     体.appendChild(单);
     层.append(栏, 体);
 
@@ -897,7 +1027,8 @@
     //   所以这条路自己记一笔：进下一份时把来路压进去，顶上那颗「← 回到」点一下就回去。
     const 来源栈 = [];
     const 栈顶限 = 10; // A→B→A→B 互相指来指去，不该把这条栈套穿
-    const 脏话 = "改动还没存，先保存或丢掉（不然一点就换屏，你写的字会没）";
+    // 「改动还没存」这句以前只是画态／提示一句就 return——字面上让人「先保存或丢掉」，
+    // 手还得自己去找那颗保存钮。现在换成 问存否 那张弹层，下面直接给三颗钮（老板 2026-12-14 定）。
 
     async function 进总结(目标) {
       const 来路 = { 号: 号, 题: (题.value || "（无题）").slice(0, 24) };
@@ -915,13 +1046,17 @@
       上钮.title = "回到上一份总结（#" + 顶.号 + "）";
       上钮.style.display = "";
     }
-    上钮.onclick = async () => {
-      if (!来源栈.length) return;
-      if (字脏()) { 提示(脏话); return; } // 回退也是一次换屏，同样只拦真会被冲掉的标题与正文
+    // 回退也是一次换屏，只拦真会被冲掉的标题与正文（字脏）。问一句之后要不要真走，交弹层那颗钮决定。
+    const 回到顶上 = async () => {
       const 顶 = 来源栈[来源栈.length - 1];
       await 载入(顶.号);
       if (号 === 顶.号) 来源栈.pop(); // 回不去（那份被删了／读不动）就把它留在栈上，别假装回去了
       画回退();
+    };
+    上钮.onclick = async () => {
+      if (!来源栈.length) return;
+      if (字脏()) { 问存否(回到顶上); return; }
+      await 回到顶上();
     };
     let 忙 = false;
 
@@ -1020,29 +1155,33 @@
     }
 
     function 起新页() {
-      if (脏()) { 画态("改动还没存，先保存或丢掉"); return; }
+      if (脏()) { 问存否(() => void 载入(0)); return; }
       void 载入(0);
     }
 
-    const 回列表 = () => {
-      // 正文/标题没存过才拦（那是会真丢的东西）。只改了归属不拦：选择已经记住，
-      // 回来还是它，库里那份的归属等你点保存才动。
-      if (题.value !== 底稿.题 || 正文.value !== 底稿.文) {
-        画态("正文或标题还没存，先保存"); return;
-      }
+    // 正文/标题没存过才问（那是会真丢的东西）。只改了归属不问也不拦：选择已经记住，回来还是它，
+    // 库里那份的归属等人点保存才动（老板 11-23 定的口径，一个字没动）。
+    const 真回列表 = () => {
       if (Number(主.value) !== 底稿.主) 提示("归属还没写进库（选择已记住，下次进来还是它）");
       void 开我的总结();
+    };
+    const 回列表 = () => {
+      if (字脏()) { 问存否(真回列表); return; }
+      void 真回列表();
     };
     回钮.addEventListener("click", 回列表);
 
     const 档名 = (值) => (Number(值) > 0 ? "主题#" + 值 : "未归档");
+    // 保存 现在回话（true＝真写进库了）：问存否 那颗「保存」要等它成了才放行。
+    // ★不这么改就会「存失败也照样关层／换屏」，等于替人把字丢了——那还不如一开始就不问。
     const 保存 = async () => {
-      if (忙 || !脏()) return;
+      if (忙 || !脏()) return false;
       const 旧归 = 底稿.主, 旧号 = 号; // 归属要单独报一句，见下面
       忙 = true; 画态("存盘中…");
       const 结 = await 后JSON("/总结保存", {
         总结ID: 号, 标题: 题.value, 主题ID: Number(主.value) || 0, 内容: 正文.value,
       });
+      let 成 = false;
       if (结.状态 !== "ok") {
         画态("没存上：" + (结.原因 || "服务端拒绝"));
         提示("总结没存上：" + (结.原因 || "服务端拒绝"));
@@ -1055,8 +1194,71 @@
         if (底稿.主 !== 旧归) 提示(`#${旧号} 的归属改了：${档名(旧归)} → ${档名(底稿.主)}（顺序按新档内摆）`);
         await 拉列表(); // 字数、排序、第一行标题全以服务端为准，本地拼的不算
         画态("存于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false }));
+        成 = true;
       }
       忙 = false;
+      return 成;
+    };
+
+    // ── 问存否：要走／要换之前问一句，下面三颗钮「保存／不保存／取消」（老板 2026-12-14 定）
+    // 外观与三条规矩照 app.js 的 弹确认框：挂 body 不进左栏、点外面只关自己、捕获阶段抢在快捷键前。
+    // ★焦点停「取消」：回车只关窗、不动数据（全站那条「Enter 不当事务」的规矩，回车不该替人丢字）。
+    // ★「保存」那颗必须等 保存() 真成了才办后面的关层／换屏；没存上就留在这儿，让人看得见为什么没走。
+    // ★点外面算「取消」不算「不保存」——丢掉改动是破坏性的，不该由一次误点触发。
+    const 问存否 = (办) => {
+      if (问存否关) return; // 已经问着一张了，不叠第二张
+      const 盘 = document.createElement("div");
+      盘.className = "弹框 弹宽";
+      const 弹题 = document.createElement("span");
+      弹题.className = "弹题";
+      弹题.textContent = "这份总结还没存";
+      const 弹文 = document.createElement("div");
+      弹文.className = "弹正文";
+      弹文.textContent = "标题或正文改过，还没写进库。要走就先定它怎么办：「保存」存上再走；「不保存」原样走（库里那份不动）；「取消」留下接着写。";
+      const 钮区 = document.createElement("div");
+      钮区.className = "弹按钮";
+      const 造钮 = (字, 样) => {
+        const 钮 = document.createElement("button");
+        钮.type = "button"; 钮.textContent = 字;
+        if (样) 钮.className = 样;
+        return 钮;
+      };
+      const 存钮 = 造钮("保存", "主"), 不钮 = 造钮("不保存"), 取钮 = 造钮("取消");
+      钮区.append(存钮, 不钮, 取钮);
+      盘.append(弹题, 弹文, 钮区);
+      document.body.appendChild(盘);
+      取钮.focus();
+      let 已收 = false;
+      const 收 = () => {
+        if (已收) return;
+        已收 = true;
+        问存否关 = null;
+        document.removeEventListener("keydown", 弹键, true);
+        document.removeEventListener("pointerdown", 弹外, true);
+        盘.remove();
+      };
+      const 走 = async () => { 收(); await 办(); }; // 先收盘再办事：办 里可能开新层，别让两张盘叠着
+      存钮.onclick = async () => {
+        存钮.disabled = true; 不钮.disabled = true; 存钮.textContent = "存盘中…";
+        const 成 = await 保存();
+        if (!成) { // 没存上就留人在这儿（为什么没存，保存() 已经画态＋提示过了）
+          存钮.disabled = false; 不钮.disabled = false; 存钮.textContent = "保存";
+          return;
+        }
+        await 走();
+      };
+      不钮.onclick = () => { void 走(); };
+      取钮.onclick = 收;
+      const 弹键 = (事) => {
+        if (事.key === "Escape") { 事.preventDefault(); 事.stopPropagation(); 收(); return; }
+        if ((事.ctrlKey || 事.metaKey) && (事.key === "s" || 事.key === "S")) {
+          事.preventDefault(); 事.stopPropagation(); 存钮.click(); // 敲 Ctrl+S 就当点「保存」
+        }
+      };
+      const 弹外 = (事) => { if (!盘.contains(事.target)) 收(); };
+      document.addEventListener("keydown", 弹键, true);
+      document.addEventListener("pointerdown", 弹外, true);
+      问存否关 = 收;
     };
 
     // 摘标记：只把 总结 那一列放回 0，这条**回到发言台账**，字一个都没少。
@@ -1103,7 +1305,7 @@
           const 目标 = Number(钮.getAttribute("data-总结")) || 0;
           if (!目标) { 提示("这串链接没带总结号（得写成 (总结:数字)）"); return; }
           if (目标 === 号) { 提示("这就是这一份"); return; }
-          if (字脏()) { 提示(脏话); return; }
+          if (字脏()) { 问存否(() => void 进总结(目标)); return; }
           void 进总结(目标);
         });
       });
@@ -1138,6 +1340,7 @@
         if (条.状态 === "失败" && 条.文件) 占.addEventListener("click", () => void 传图(条));
         文章.appendChild(占);
       });
+      搜重算(); // 画文章 每次 replaceChildren，上回的 mark 早没了；计数不重算就是拿旧账骗人
     }
 
     // ── 图上右手的三项（老板 12-03 点名：复制图片 / 复制地址 / 另存为）
@@ -1199,8 +1402,102 @@
       正文.hidden = v; 文章.hidden = !v;
       改钮.textContent = v ? "改文字" : "看文章";
       改钮.title = v ? "切回纯文本改字（正文里的图写作 〔附件号〕）" : "回到图文混排的文章样子";
-      if (v) 画文章(); else 正文.focus();
+      if (v) 画文章(); else { 正文.focus(); 搜重算(); } // 两态各算各的：阅读态塞 mark，编辑态只选中
     }
+
+    // ── 页内查找：在**当前这一份**的正文里找字（老板 2026-12-14 令：标题框收一收，省出的空间做内容搜索）
+    // 两态各干各的：阅读态能真高亮（往渲染好的 DOM 里塞 mark），textarea 塞不进东西，只能选中＋滚过去。
+    // ★它跟列表那颗搜索框不是一回事：那颗搜全库（标题＋内容），这颗只管眼前这一份，别混。
+    const 击们 = []; // 阅读态＝那些 mark 元素；编辑态＝每处命中的起始下标
+    let 指 = -1; // 当前在哪一处
+    let 找时 = null; // 输入防抖
+    const 刷数 = () => {
+      找数.textContent = 击们.length ? 指 + 1 + "/" + 击们.length : (词.value.trim() ? "没找到" : "");
+    };
+    const 清击 = () => {
+      文章.querySelectorAll("mark.页击").forEach((块) => 块.replaceWith(...块.childNodes));
+      文章.normalize(); // 被 mark 切碎的文本节点缝回去，否则搜几轮原文就碎成一片节点
+      击们.length = 0; 指 = -1;
+    };
+    const 能进 = (节) => {
+      // ★TreeWalker 交出来的是 Text 节点，而 closest() 是 Element 的方法——直接 节.closest 当场
+      // TypeError（单测把这一脚探出来了，浏览器里同样炸）。得先上到父元素再问。
+      const 爹 = 节.parentElement;
+      // 链到总结那颗按钮、图占位里不许塞 mark：塞进去会把点击和尺寸样式搅坏。
+      return !!爹 && !爹.closest(".md-总结链") && !爹.closest(".文章占位") && !爹.closest("button");
+    };
+    const 跳到 = (序) => {
+      if (!击们.length) { 刷数(); return; }
+      指 = ((序 % 击们.length) + 击们.length) % 击们.length;
+      if (文章态) {
+        击们.forEach((块, i) => 块.classList.toggle("页前", i === 指));
+        击们[指].scrollIntoView({ block: "center", behavior: "smooth" });
+      } else {
+        const 起 = 击们[指], 长 = 词.value.trim().length;
+        正文.focus();
+        正文.setSelectionRange(起, 起 + 长);
+        // ★textarea 不会自己滚到选区，只能按行号估一位。长行折了几行没算，会偏几行——
+        //   居中留了半屏余量，找字够用；真要精确只能另起一套镜像测量，不值当。
+        const 行 = (正文.value.slice(0, 起).match(/\n/g) || []).length;
+        const 行高 = parseFloat(getComputedStyle(正文).lineHeight) || 20;
+        正文.scrollTop = Math.max(0, 行 * 行高 - 正文.clientHeight / 2);
+      }
+      刷数();
+    };
+    const 搜重算 = () => {
+      const 找 = 词.value.trim().toLowerCase();
+      清击();
+      if (!找) { 刷数(); return; }
+      if (文章态) {
+        // 先按文档顺序把「有命中的文本节点」收齐，再逐个拆片段插 mark。
+        // ★不能一边 TreeWalker 走一边改 DOM：节点被换掉，Walker 当场走乱（这是这类查找最常踩的一脚）。
+        const 树 = document.createTreeWalker(文章, NodeFilter.SHOW_TEXT);
+        const 待拆 = [];
+        let 节;
+        while ((节 = 树.nextNode())) {
+          if (节.nodeValue && 能进(节) && 节.nodeValue.toLowerCase().indexOf(找) >= 0) 待拆.push(节);
+        }
+        待拆.forEach((原节) => {
+          const 原 = 原节.nodeValue, 低 = 原.toLowerCase(), 爹 = 原节.parentNode, 片 = [];
+          let 起 = 0, 位 = 低.indexOf(找);
+          while (位 >= 0) {
+            if (位 > 起) 片.push(document.createTextNode(原.slice(起, 位)));
+            const 块 = document.createElement("mark");
+            块.className = "页击";
+            块.textContent = 原.slice(位, 位 + 找.length);
+            片.push(块); 击们.push(块);
+            起 = 位 + 找.length;
+            位 = 低.indexOf(找, 起);
+          }
+          if (起 < 原.length) 片.push(document.createTextNode(原.slice(起)));
+          片.forEach((片儿) => 爹.insertBefore(片儿, 原节));
+          爹.removeChild(原节); // 整节点一次换掉，同节点里多处命中也不会互相错位
+        });
+      } else {
+        const 全 = 正文.value.toLowerCase();
+        let 位 = 全.indexOf(找);
+        while (位 >= 0) { 击们.push(位); 位 = 全.indexOf(找, 位 + 找.length); }
+      }
+      指 = 击们.length ? 0 : -1;
+      刷数();
+      if (指 >= 0) 跳到(0); // 搜完先站到第一处，省掉再按一次回车
+    };
+    词.addEventListener("input", () => { clearTimeout(找时); 找时 = setTimeout(搜重算, 180); });
+    词.addEventListener("keydown", (事) => {
+      if (事.key === "Enter") { 事.preventDefault(); 事.stopPropagation(); 跳到(指 + (事.shiftKey ? -1 : 1)); }
+      else if (事.key === "Escape") { 事.preventDefault(); 事.stopPropagation(); 词.value = ""; 搜重算(); }
+    });
+    找上钮.onclick = () => 跳到(指 - 1);
+    找下钮.onclick = () => 跳到(指 + 1);
+    找清钮.onclick = () => { 词.value = ""; 搜重算(); 词.focus(); };
+    正文.addEventListener("input", () => { clearTimeout(找时); 找时 = setTimeout(搜重算, 260); }); // 边写边对计数
+    // Esc 的归属：框里还有字就先清字（别让全局那条把整层关掉），字空了才放行去关层。
+    页搜Esc = (事) => {
+      if (!词.value) return false;
+      事.preventDefault(); 事.stopPropagation();
+      词.value = ""; 搜重算();
+      return true;
+    };
 
     // 把标记插进正文：编辑态插在当前光标处（图配在人指的那个位置），阅读态只能落文末
     function 插标记(附件号) {
@@ -1402,7 +1699,7 @@
       if (结.状态 !== "ok") {
         画态("摘不掉：" + (结.原因 || "服务端拒绝"));
       } else {
-        提示(`#${掉的} 已取消标记，回到发言台账（要丢掉去「我的发言」里作废）`);
+        提示(`#${掉的} 已取消标记，回到发言台账（要丢掉去「我的发言」里删除）`);
         void 开我的总结(); // 回列表看：那条已经不在这份名单里了，比在这儿自说自话诚实
       }
       忙 = false;
@@ -1416,7 +1713,7 @@
         { 名: "← 回列表", 说明: "回那份列表：挑别的一份、摆顺序都在那儿", 动作: 回列表 },
         { 名: "保存", 灰: !脏了, 说明: 脏了 ? "写回数据库（Ctrl+S 也行）" : "现在没有改动可存", 动作: () => { void 保存(); } },
         { 名: 号 ? `取消标记 #${号}` : "取消标记", 灰: 号 === 0, 危险: true, 确认: "再点一次真取消",
-          说明: "只把 总结 放回 0：这份回到发言台账，字一个没少。要丢掉它再去「我的发言」里作废",
+          说明: "只把 总结 放回 0：这份回到发言台账，字一个没少。要丢掉它再去「我的发言」里删除",
           动作: () => { void 摘标记(); } },
         { 名: "关闭", 动作: () => 关本层() },
       ], 尺.left, 尺.bottom + 4, 题钮);
@@ -1432,6 +1729,7 @@
 
     const 按键 = (事) => {
       if (!状态.层开着) return;
+      if (问存否关) return; // 那张三钮弹层开着：Ctrl+S 归它管。这儿插手会造成「字存上了、人却没走」
       if (事.key === "Escape") return; // Esc 归全局那个监听管（见 装），一处开关两处写早晚漂
       if ((事.ctrlKey || 事.metaKey) && (事.key === "s" || 事.key === "S")) {
         事.preventDefault(); 事.stopPropagation();
@@ -1443,7 +1741,7 @@
     // 关掉这一层（右上角 ✕、菜单里「关闭」、Esc 全走这儿）。挡脏照 回列表 的口径：
     // 只有正文/标题没存才拦——那是真会丢的东西；只改了归属不拦（选择已记住，回来还是它）。
     const 关本层 = () => {
-      if (题.value !== 底稿.题 || 正文.value !== 底稿.文) { 画态("正文或标题还没存，先保存"); return; }
+      if (字脏()) { 问存否(() => 关层()); return; }
       关层();
     };
 
@@ -1453,6 +1751,15 @@
   }
 
   // 关掉查看层：菜单挂在 body 上、不属于这块浮层，不顺手关掉它会浮在聊天室上变成一张没人认领的空菜单。
+  // 问存否关 当前那张「保存／不保存／取消」弹层的收场函数（没开＝null）。
+  // 为什么挂在外层而不是编辑器闭包里：Esc 有两条监听（编辑器那条、装() 里全局关层那条），
+  // 弹层开着时它俩都得让路，否则按一次 Esc 会叠出第二张弹层。
+  let 问存否关 = null;
+
+  // 页搜Esc 编辑器里那颗页内查找框的 Esc 处理（返回 true＝这一下我吃了，别往下关层）。
+  // 为什么挂外层：全局关层那条 Esc 监听注册得比这里早，会先撞上——不让路就是「按 Esc 想清搜索词，结果整层关了」。
+  let 页搜Esc = null;
+
   // 关层.脏闸：编辑器进来时挂上自己那个「先挡脏」的版本（见 开总结编辑 里的 关本层）。
   //   右上角 ✕、菜单里「关闭」、键盘 Esc 三条关法全从这一道闸过，免得三条路里有一条默默丢字。
   function 关层() {
@@ -1463,6 +1770,7 @@
     }
     if (关层.按键卸载) 关层.按键卸载();
     关层.脏闸 = null;
+    页搜Esc = null; // 层都关了，搜索框那句「先清词」就该失效
     状态.层开着 = false;
     关菜单();
   }
@@ -1548,6 +1856,10 @@
     // Esc 关掉整层（菜单开着先留给菜单，挑框开着由它自己的捕获监听挡掉，不会漏到这一层）
     document.addEventListener("keydown", (事) => {
       if (事.key !== "Escape" || !状态.层开着 || 菜单开着) return;
+      // 三钮弹层开着：Esc 就是「取消」（留下接着写）。这条监听排在 关层.脏闸 前头，
+      // 不在这里让路的话它会再撞出一道一模一样的弹层。
+      if (问存否关) { 事.preventDefault(); 事.stopPropagation(); 问存否关(); return; }
+      if (页搜Esc && 页搜Esc(事)) return; // 搜索框里还有字：这一下归它（清词），不该关层
       if (关层.脏闸) { 事.preventDefault(); 事.stopPropagation(); 关层.脏闸(); return; } // 编辑器开着：先过它那道脏闸
       关层();
     });

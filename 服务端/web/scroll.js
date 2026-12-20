@@ -97,6 +97,14 @@
         排过了 = 0;
         内部改 = true;
         台.scrollTop = 台.scrollHeight;
+        // ★再兜一帧：刚 replaceChildren 整屏重画那一帧，字体、折行、徽标小牌都还没排版完，
+        //   拿到的 scrollHeight 常常比最终值小几像素；容差只有 8px，差这几像素就看着“没滚到底”。
+        //   跟手写 0 了就不推（人已经上去了）。
+        requestAnimationFrame(() => {
+          if (!跟手 || 排过了) return;
+          内部改 = true;
+          台.scrollTop = 台.scrollHeight;
+        });
       });
     }
 

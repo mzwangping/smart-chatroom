@@ -277,11 +277,11 @@
       套预览尺寸(图);
       图.addEventListener("dblclick", () => 开灯箱(件.URL, 说));
       图.addEventListener("error", () => {
-        // 盘上那份被清走了（贴了没发、或挂着它的那句作废后被 --清附件 收掉），或被人手工挪走：
+        // 盘上那份被清走了（贴了没发、或挂着它的那句删除后被 --清附件 收掉），或被人手工挪走：
         // 说清为什么看不见，别留一块破图标。
         const 牌 = document.createElement("span");
         牌.className = "图没";
-        牌.textContent = "图不在了（盘上那份被清了：贴了没发、或挂着它的那句已作废）";
+        牌.textContent = "图不在了（盘上那份被清了：贴了没发、或挂着它的那句已删除）";
         牌.title = 说;
         牌.addEventListener("dblclick", () => 开灯箱(件.URL, 说));
         图.replaceWith(牌);

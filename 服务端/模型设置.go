@@ -685,14 +685,96 @@ func 换默认提供商指向(旧, 新 string) {
 	日志f("  模型设置：默认模型指向跟着改名：%s → %s", 旧, 新)
 }
 
-// 查模型重复 写盘前把整份 providers 扫一遍：**同一个 API 地址下同一个模型 ID 只能出现一次**。
-// 身份的划分是老板 2026-12-12 定的：API 地址＋模型 ID，不是提供商＋模型 ID——
-// 本地这台就摆着两个端口（两个 llama.cpp 服务）挂**同一个 GGUF 文件**，模型 ID 一模一样，
-// 但它们是两个模型（各自进进程、各自上下文），以不同端口并存是对的；
-// 反过来，同一个地址同一个 ID 就是同一个模型，哪怕在聊天室里给它归了两个分类，
-// 也不该在配置里出现两遍（Pi 按 提供商/模型ID 认，两份只会让人猜哪个在用）。
+// ── 十一项：除重口径（老板 2026-12-18 定）───────────────────────────────────
+// 除重只看**界面上那 11 格是否全一样**：模型分组／提供商名称／API 地址／API 协议／API 密钥／
+// 模型 ID／显示名／上下文窗口／最大输出／推理／图片。**「模型 ID 相同就算重复」这条已清除**——
+// 他的实际场景是同一个 GGUF 让新旧两版推理框架各跑一个端口（8080／8082），两边报回来的模型 ID
+// 一模一样，而那是两个模型。核过 Pi 源码：getModel 是按 provider 分开找的
+// （packages/ai/src/models.ts:498-500 `getModels(provider).find((m) => m.id === id)`），
+// 所以不同提供商条目挂同一个 ID 确实能各用各的；只有同一条目内两条同 ID 才只会认一条。
+// 归一只做该归一的：容量折成整数（256K＝262144）、两颗勾归 1／空、分类跟 去空白 同一把尺；
+// 地址不转小写也不剪尾巴——端口差一个字符就是另一台机器。
+func 十一项(分类, 名, 址, 议, 钥, 号, 显, 上, 出, 理, 图 string) string {
+	return strings.Join([]string{去空白(分类), strings.TrimSpace(名), strings.TrimSpace(址),
+		strings.TrimSpace(议), strings.TrimSpace(钥), strings.TrimSpace(号), strings.TrimSpace(显),
+		上, 出, 理, 图}, "\x01")
+}
+
+// 容量键 把 268288／"256K"／JSON 数字折成同一个整数写法，与前端 容量值 同一把尺。
+// 解析不动的原样返回：宁可让它跟别人判成两个，也不能把两个不同的值折成一个。
+func 容量键(值 any) string {
+	switch 具 := 值.(type) {
+	case nil:
+		return "0"
+	case string:
+		串 := strings.TrimSpace(具)
+		if 串 == "" {
+			return "0"
+		}
+		if 数, 错误 := 容量数字(串); 错误 == nil {
+			return strconv.FormatInt(数, 10)
+		}
+		return 串
+	case float64:
+		return strconv.FormatInt(int64(具), 10)
+	case int64:
+		return strconv.FormatInt(具, 10)
+	case int:
+		return strconv.Itoa(具)
+	}
+	return ""
+}
+
+// 勾键 归一真假：表单交的是 "1"，盘上存的是真 bool。
+func 勾键(值 any) string {
+	switch 具 := 值.(type) {
+	case bool:
+		if 具 {
+			return "1"
+		}
+	case string:
+		switch strings.ToLower(strings.TrimSpace(具)) {
+		case "1", "true", "on", "yes":
+			return "1"
+		}
+	}
+	return ""
+}
+
+// 图键 归一「图片」：盘上是 input: ["text","image"]，表单交的是含 image 的串。
+func 图键(值 any) string {
+	switch 具 := 值.(type) {
+	case []any:
+		for _, 项 := range 具 {
+			if strings.EqualFold(取串(项), "image") {
+				return "1"
+			}
+		}
+	case string:
+		if strings.Contains(strings.ToLower(具), "image") {
+			return "1"
+		}
+	}
+	return ""
+}
+
+// 表单行指纹 这一次保存里某一行的 11 格。分类不进键：解析表单模型 一次只处理一个分类，
+// 判重也只在这批里比，两边分类天然相同，写进去不改变任何结论。
+func 表单行指纹(条 map[string]any) string {
+	return 十一项("", 表单字(条, "providerName"), 表单字(条, "address"), 表单字(条, "api"), 表单字(条, "key"),
+		表单字(条, "id"), 表单字(条, "name"), 容量键(条["contextWindow"]), 容量键(条["maxTokens"]),
+		勾键(条["reasoning"]), 图键(条["input"]))
+}
+
+// 盘上模型指纹 配置文件里某条提供商下某个模型的 11 格（与 表单行指纹 同一顺序、同一把尺）。
+func 盘上模型指纹(条, 任 map[string]any) string {
+	return 十一项(取串(条["chatroomCategory"]), 取串(条["name"]), 取串(条["baseUrl"]), 取串(条["api"]),
+		取串(条["apiKey"]), 取串(任["id"]), 取串(任["name"]),
+		容量键(任["contextWindow"]), 容量键(任["maxTokens"]), 勾键(任["reasoning"]), 图键(任["input"]))
+}
+
 func 查模型重复(原始 map[string]any) error {
-	见过 := map[string]string{} // 地址⊕模型ID → 先占住它的那一家
+	见过 := map[string]string{} // 十一项指纹 → 先占住它的那一家
 	键们 := make([]string, 0, len(原始))
 	for 号 := range 原始 {
 		键们 = append(键们, 号)
@@ -709,10 +791,11 @@ func 查模型重复(原始 map[string]any) error {
 			if 模 == "" {
 				continue
 			}
-			身份 := 地址 + " ⫫ " + 模
+			身份 := 盘上模型指纹(条, 任)
 			if 先, 在 := 见过[身份]; 在 {
-				return fmt.Errorf("模型「%s」在「%s」和「%s」里重复了：同一个 API 地址（%s）下同一个模型 ID 只能写一次；"+
-					"想跑两份同一个模型文件，就让它多开一个端口（地址不同就是两个模型）", 模, 先, 号, 地址)
+				return fmt.Errorf("「%s」和「%s」里有一条模型十一项完全一样（地址／协议／密钥／模型 ID「%s」／显示名／"+
+					"上下文窗口／最大输出／推理／图片全同）——同一个模型写了两遍。只要有一项不同就算两个模型，"+
+					"同一个模型文件换个端口再跑一遍照样可以并存", 先, 号, 模)
 			}
 			见过[身份] = 号
 		}
@@ -1175,18 +1258,14 @@ func 解析表单模型(表单JSON string) ([]模型条目, error) {
 		if 号 == "" {
 			return nil, fmt.Errorf("第 %d 行模型没填模型 ID", i+1)
 		}
-		// ★查重的键＝这一行自己的 API 地址＋模型 ID（老板 2026-12-13 定）：他本地新旧两版推理
-		//   框架跑同一个 GGUF，开 8079／8080／8082 几个端口——那就是几个模型，一次保存里必须
-		//   允许它们同时交回来（模型 ID 相同、地址不同）。
-		//   这里以前只按 模型 ID 判重，正好把这一枪挡了：与本文件全盘查重那处（键就是
-		//   「地址 ⫫ 模型」，报错文案还写着「地址不同就是两个模型」）、与前端 modelset.js 的
-		//   行键（端点键＋模型ID）、与 Test模型ID同地址唯一不同地址可重复 全相悳。
-		//   行上没交 address 时键退化成「空地址 ⫫ ID」，同一次保存里仍算同一个端点，
-		//   所以「同地址同 ID 要拒」（m1,m1 那条）照旧成立，不用改测试。
-		键 := strings.TrimSpace(表单字(条, "address")) + " ⫫ " + 号
+		// ★除重口径（老板 2026-12-18 定）：**十一项全一样才算重复**，「模型 ID 相同」「同地址同 ID」
+		//   都不再是理由。他要把同一个 GGUF 在 8080 与 8082 两版框架上各挂一份，两边模型 ID 必然相同；
+		//   同一条目内两份同 ID 而参数不同，也让他落得下去（界面另有提醒：Pi 在同一条目里按 ID 只认一条）。
+		键 := 表单行指纹(条)
 		if 见过[键] {
-			return nil, fmt.Errorf("模型 ID「%s」在同一个 API 地址下重复了：同一个端口只能出现一次。"+
-				"要跑两份同一个模型文件，就让它多开一个端口（地址不同就是两个模型，同一分类下可以并存）", 号)
+			return nil, fmt.Errorf("第 %d 行与前面某一条十一项完全一样（提供商名称／API 地址／协议／密钥／模型 ID「%s」／"+
+				"显示名／上下文窗口／最大输出／推理／图片全同）——同一个模型写两遍没意义。"+
+				"只要有一项不同就算两个模型，可以并存", i+1, 号)
 		}
 		见过[键] = true
 		上 := strings.TrimSpace(表单字(条, "contextWindow"))
